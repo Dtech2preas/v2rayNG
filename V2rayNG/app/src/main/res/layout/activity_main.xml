@@ -234,32 +234,36 @@
                 android:orientation="horizontal"
                 android:paddingStart="16dp"
                 android:paddingEnd="16dp"
-                android:layout_marginBottom="8dp">
+                android:layout_marginBottom="16dp">
 
                 <Button
                     android:id="@+id/btn_import_config"
                     android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
+                    android:layout_height="50dp"
+                    android:layout_weight="1.2"
                     android:text="IMPORT CONFIG"
-                    android:textColor="@color/colorTextPrimary"
-                    android:backgroundTint="#333333"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    android:textColor="#FFFFFF"
+                    android:backgroundTint="@color/colorElectricBlue"
                     android:layout_marginEnd="8dp"/>
 
                 <Button
                     android:id="@+id/btn_tester"
                     android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="0.5"
-                    android:text="Tester"
+                    android:layout_height="50dp"
+                    android:layout_weight="0.8"
+                    android:text="SCANNER"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
                     android:textColor="@color/colorTextPrimary"
-                    android:backgroundTint="#333333"
+                    android:backgroundTint="#222222"
                     android:layout_marginEnd="8dp"/>
 
                 <LinearLayout
                     android:id="@+id/layout_test"
                     android:layout_width="0dp"
-                    android:layout_height="match_parent"
+                    android:layout_height="50dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_server_card"
                     android:gravity="center"
@@ -292,6 +296,19 @@
                         android:visibility="invisible"
                         app:indicatorColor="@color/colorElectricBlue" />
 
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
+                android:paddingTop="8dp"
+                android:paddingBottom="8dp"
+                android:text="SERVER LOCATIONS"
+                android:textColor="@color/colorTextSecondary"
+                android:textSize="12sp"
+                android:letterSpacing="0.1"
+                android:textStyle="bold"/>
+
             <!-- Server List -->
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/recycler_view"
@@ -315,7 +332,7 @@
             android:layout_height="wrap_content"
             android:layout_gravity="bottom"
             android:gravity="center"
-            android:paddingBottom="32dp">
+            android:paddingBottom="16dp">
 
             <!-- Pulse Effect View -->
             <View
@@ -324,14 +341,15 @@
                 android:layout_height="120dp"
                 android:background="@drawable/ic_pulse"
                 android:visibility="invisible"
-                android:layout_centerInParent="true"/>
+                android:layout_centerHorizontal="true"/>
 
             <!-- Main Button -->
             <FrameLayout
                 android:id="@+id/btn_connect_container"
                 android:layout_width="80dp"
                 android:layout_height="80dp"
-                android:layout_centerInParent="true"
+                android:layout_centerHorizontal="true"
+                android:layout_marginTop="20dp"
                 android:clickable="true"
                 android:focusable="true">
 
@@ -348,6 +366,20 @@
                     android:src="@android:drawable/ic_lock_power_off"
                     app:tint="#FFFFFF"/>
             </FrameLayout>
+
+            <!-- Preasx24 Footer -->
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_below="@id/btn_connect_container"
+                android:layout_centerHorizontal="true"
+                android:layout_marginTop="16dp"
+                android:text="preasx24"
+                android:textColor="@color/colorTextSecondary"
+                android:textSize="12sp"
+                android:letterSpacing="0.2"
+                android:textStyle="bold"
+                android:fontFamily="sans-serif-medium"/>
 
             <!-- Hidden original button for logic ref compatibility if needed, but we will use the new one -->
             <Button
