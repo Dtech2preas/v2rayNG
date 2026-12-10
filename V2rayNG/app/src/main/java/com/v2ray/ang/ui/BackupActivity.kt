@@ -109,12 +109,6 @@ class BackupActivity : BaseActivity() {
             }
         }
 
-        override fun onResume() {
-            super.onResume()
-            pendingShareFile?.delete()
-            pendingShareFile = null
-        }
-
         binding.layoutRestore.setOnClickListener {
             AlertDialog.Builder(this)
                 .setTitle(R.string.title_configuration_restore)
@@ -130,6 +124,12 @@ class BackupActivity : BaseActivity() {
         binding.layoutWebdavConfigSetting.setOnClickListener {
             showWebDavSettingsDialog()
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        pendingShareFile?.delete()
+        pendingShareFile = null
     }
 
     /**
