@@ -127,6 +127,17 @@
                         android:letterSpacing="0.1"
                         android:layout_marginBottom="8dp"/>
 
+                    <TextView
+                        android:id="@+id/tv_active_profile"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/connection_no_profile"
+                        android:textColor="@color/colorTextPrimary"
+                        android:textSize="14sp"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:layout_marginBottom="12dp"/>
+
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -198,6 +209,13 @@
                                 android:textColor="@color/colorTextPrimary"
                                 android:textSize="20sp"
                                 android:fontFamily="sans-serif-medium"/>
+                            <TextView
+                                android:id="@+id/tv_upload_total"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="@string/connection_total_sent_zero"
+                                android:textColor="@color/colorTextSecondary"
+                                android:textSize="12sp"/>
                         </LinearLayout>
 
                         <!-- Download -->
@@ -222,6 +240,13 @@
                                 android:textColor="@color/colorTextPrimary"
                                 android:textSize="20sp"
                                 android:fontFamily="sans-serif-medium"/>
+                            <TextView
+                                android:id="@+id/tv_download_total"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="@string/connection_total_received_zero"
+                                android:textColor="@color/colorTextSecondary"
+                                android:textSize="12sp"/>
                         </LinearLayout>
                     </LinearLayout>
                 </LinearLayout>
@@ -276,7 +301,9 @@
                         android:layout_height="wrap_content"
                         android:text="Ping: --"
                         android:textColor="@color/colorPing"
-                        android:textSize="14sp"
+                        android:textSize="11sp"
+                        android:maxLines="2"
+                        android:ellipsize="end"
                         android:textStyle="bold"/>
                 </LinearLayout>
 

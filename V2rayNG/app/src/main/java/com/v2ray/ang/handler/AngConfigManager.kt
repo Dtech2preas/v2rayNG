@@ -242,12 +242,21 @@ object AngConfigManager {
             }
 
             val subItem = MmkvManager.decodeSubscription(subid)
+            val knownProfiles = MmkvManager.decodeServerList()
+                .mapNotNull { MmkvManager.decodeServerConfig(it) }
+                .toMutableList()
             var count = 0
             servers.lines()
                 .distinct()
                 .reversed()
                 .forEach {
-                    val resId = parseConfig(it, subid, subItem, removedSelectedServer)
+                    val resId = parseConfig(
+                        it,
+                        subid,
+                        subItem,
+                        removedSelectedServer,
+                        knownProfiles
+                    )
                     if (resId == 0) {
                         count++
                     }
@@ -332,7 +341,8 @@ object AngConfigManager {
         str: String?,
         subid: String,
         subItem: SubscriptionItem?,
-        removedSelectedServer: ProfileItem?
+        removedSelectedServer: ProfileItem?,
+        knownProfiles: MutableList<ProfileItem>
     ): Int {
         try {
             if (str == null || TextUtils.isEmpty(str)) {
@@ -367,8 +377,13 @@ object AngConfigManager {
                 if (!matched) return -1
             }
 
+            if (knownProfiles.any { it == config }) {
+                return -1
+            }
+
             config.subscriptionId = subid
             val guid = MmkvManager.encodeServerConfig("", config)
+            knownProfiles.add(config)
             if (removedSelectedServer != null &&
                 config.server == removedSelectedServer.server && config.serverPort == removedSelectedServer.serverPort
             ) {

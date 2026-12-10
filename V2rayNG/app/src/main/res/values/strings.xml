@@ -331,6 +331,26 @@
     <string name="connection_test_error_status_code">Error code: #%d</string>
     <string name="connection_connected">Connected, tap to check connection</string>
     <string name="connection_not_connected">Not connected</string>
+    <string name="connection_connecting">Connecting…</string>
+    <string name="connection_reconnecting">Network changed. Reconnecting…</string>
+    <string name="connection_no_profile">No profile selected</string>
+    <string name="connection_active_profile">Profile: %1$s</string>
+    <string name="connection_total_sent">Sent: %1$s</string>
+    <string name="connection_total_received">Received: %1$s</string>
+    <string name="connection_total_sent_zero">Sent: 0 B</string>
+    <string name="connection_total_received_zero">Received: 0 B</string>
+    <string name="connection_error_permission">VPN permission was not granted. Allow VPN access and try again.</string>
+    <string name="connection_error_no_profile">No profile is selected. Import or select a profile first.</string>
+    <string name="connection_error_invalid_profile">The selected profile is incomplete or invalid. Review its server address and settings.</string>
+    <string name="connection_error_config">Could not build the selected profile. Review its settings and try again.</string>
+    <string name="connection_error_core">The VPN core failed to start. Check the server details and Logs for more information.</string>
+    <string name="connection_error_vpn_interface">Android could not create the VPN interface. Check VPN permission and disconnect any other active VPN.</string>
+    <string name="connection_error_generic">Connection failed. Check the selected profile, network, and Logs.</string>
+    <string name="import_summary_profiles_and_subscriptions">Imported %1$d profile(s) and %2$d subscription(s). Existing duplicates were skipped.</string>
+    <string name="import_summary_profiles">Imported %1$d profile(s). Existing duplicates were skipped.</string>
+    <string name="import_summary_subscriptions">Imported %1$d subscription(s).</string>
+    <string name="import_summary_none">No new profiles or subscriptions were imported. Check for invalid or duplicate entries.</string>
+    <string name="restore_confirmation_message">Backups can contain server credentials and are not encrypted. Restoring replaces current app settings and profiles; continue only if you trust this file.</string>
 
     <string name="import_subscription_success">Subscription imported Successfully</string>
     <string name="import_subscription_failure">Import subscription failed</string>

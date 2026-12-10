@@ -79,22 +79,30 @@ object ZipUtil {
      */
     @Throws(IOException::class)
     fun unzipToFolder(zipFile: File, destDirectory: String): Boolean {
-        File(destDirectory).run {
-            if (!exists()) {
-                mkdirs()
-            }
-        }
         try {
+            val destination = File(destDirectory).canonicalFile
+            if (!destination.exists() && !destination.mkdirs()) {
+                throw IOException("Could not create backup extraction directory")
+            }
+            val destinationPrefix = destination.path + File.separator
+
             ZipFile(zipFile).use { zip ->
                 zip.entries().asSequence().forEach { entry ->
-                    zip.getInputStream(entry).use { input ->
-                        val filePath = destDirectory + File.separator + entry.name
-                        if (!entry.isDirectory) {
-                            extractFile(input, filePath)
-                        } else {
-                            val dir = File(filePath)
-                            dir.mkdir()
+                    val output = File(destination, entry.name).canonicalFile
+                    if (output.path != destination.path && !output.path.startsWith(destinationPrefix)) {
+                        throw IOException("Backup archive entry escapes extraction directory")
+                    }
+
+                    if (entry.isDirectory) {
+                        if (!output.exists() && !output.mkdirs()) {
+                            throw IOException("Could not create backup directory entry")
                         }
+                    } else {
+                        val parent = output.parentFile
+                        if (parent != null && !parent.exists() && !parent.mkdirs()) {
+                            throw IOException("Could not create backup file directory")
+                        }
+                        zip.getInputStream(entry).use { input -> extractFile(input, output.path) }
                     }
                 }
             }
@@ -114,12 +122,12 @@ object ZipUtil {
      */
     @Throws(IOException::class)
     private fun extractFile(inputStream: InputStream, destFilePath: String) {
-        val bos = BufferedOutputStream(FileOutputStream(destFilePath))
-        val bytesIn = ByteArray(BUFFER_SIZE)
-        var read: Int
-        while (inputStream.read(bytesIn).also { read = it } != -1) {
-            bos.write(bytesIn, 0, read)
+        BufferedOutputStream(FileOutputStream(destFilePath)).use { output ->
+            val bytesIn = ByteArray(BUFFER_SIZE)
+            var read: Int
+            while (inputStream.read(bytesIn).also { read = it } != -1) {
+                output.write(bytesIn, 0, read)
+            }
         }
-        bos.close()
     }
 }

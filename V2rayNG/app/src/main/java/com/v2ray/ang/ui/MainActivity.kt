@@ -37,6 +37,7 @@ import com.v2ray.ang.databinding.ActivityMainBinding
 import com.v2ray.ang.dto.EConfigType
 import com.v2ray.ang.extension.toast
 import com.v2ray.ang.extension.toastError
+import com.v2ray.ang.extension.toastSuccess
 import com.v2ray.ang.handler.AngConfigManager
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.V2RayServiceManager
@@ -58,6 +59,9 @@ class MainActivity : BaseActivity() {
     private val requestVpnPermission = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (it.resultCode == RESULT_OK) {
             startV2Ray()
+        } else {
+            mainViewModel.isLoading.value = false
+            mainViewModel.connectionMessage.value = getString(R.string.connection_error_permission)
         }
     }
 
@@ -190,6 +194,7 @@ class MainActivity : BaseActivity() {
     override fun onResume() {
         super.onResume()
         mainViewModel.reloadServerList()
+        updateActiveProfile()
 
         if (waitingForReward) {
             waitingForReward = false
@@ -206,8 +211,15 @@ class MainActivity : BaseActivity() {
 
     private fun handleConnectClick() {
         if (mainViewModel.isRunning.value == true) {
+            mainViewModel.connectionMessage.value = null
+            mainViewModel.isLoading.value = false
             V2RayServiceManager.stopVService(this)
-        } else if ((MmkvManager.decodeSettingsString(AppConfig.PREF_MODE) ?: VPN) == VPN) {
+            return
+        }
+
+        mainViewModel.connectionMessage.value = null
+        mainViewModel.isLoading.value = true
+        if ((MmkvManager.decodeSettingsString(AppConfig.PREF_MODE) ?: VPN) == VPN) {
             val intent = VpnService.prepare(this)
             if (intent == null) {
                 startV2Ray()
@@ -217,7 +229,6 @@ class MainActivity : BaseActivity() {
         } else {
             startV2Ray()
         }
-        mainViewModel.isLoading.value = true
     }
 
     private fun showImportConfigDialog() {
@@ -261,6 +272,11 @@ class MainActivity : BaseActivity() {
             }
         }
         mainViewModel.updateTestResultAction.observe(this) { setTestState(it) }
+        mainViewModel.connectionMessage.observe(this) { message ->
+            if (!message.isNullOrBlank()) {
+                setTestState(message)
+            }
+        }
         mainViewModel.remainingTime.observe(this) { timeStr ->
             binding.tvRemainingTime.text = timeStr
         }
@@ -280,7 +296,8 @@ class MainActivity : BaseActivity() {
                 }
                 binding.chronometer.start()
 
-                setTestState("Connected")
+                updateActiveProfile()
+                setTestState(getString(R.string.connection_connected))
                 binding.layoutTest.isFocusable = true
                 startTrafficMonitor()
                 mainViewModel.testCurrentServerRealPing()
@@ -312,27 +329,43 @@ class MainActivity : BaseActivity() {
                 binding.chronometer.base = SystemClock.elapsedRealtime()
 
                 if (mainViewModel.isLoading.value == true) {
-                     setTestState("Connecting...")
+                    setTestState(
+                        mainViewModel.connectionMessage.value
+                            ?: getString(R.string.connection_connecting)
+                    )
                 } else {
-                     setTestState("Not Connected")
+                    setTestState(
+                        mainViewModel.connectionMessage.value
+                            ?: getString(R.string.connection_not_connected)
+                    )
                 }
                 binding.layoutTest.isFocusable = false
                 stopTrafficMonitor()
                 // Reset speeds
                 binding.tvUploadSpeed.text = "0 KB/s"
                 binding.tvDownloadSpeed.text = "0 KB/s"
+                binding.tvUploadTotal.text = getString(R.string.connection_total_sent, "0 B")
+                binding.tvDownloadTotal.text = getString(R.string.connection_total_received, "0 B")
+                updateActiveProfile()
             }
         }
         mainViewModel.isLoading.observe(this) { isLoading ->
-             if (isLoading) {
-                 setTestState("Connecting...")
-                 binding.viewPulse.visibility = View.VISIBLE
-                 binding.viewPulse.startAnimation(pulseAnimation)
-             } else if (mainViewModel.isRunning.value == false) {
-                 setTestState("Not Connected")
-                 binding.viewPulse.clearAnimation()
-                 binding.viewPulse.visibility = View.INVISIBLE
-             }
+            binding.btnConnectContainer.isEnabled = !isLoading
+            if (isLoading) {
+                setTestState(
+                    mainViewModel.connectionMessage.value
+                        ?: getString(R.string.connection_connecting)
+                )
+                binding.viewPulse.visibility = View.VISIBLE
+                binding.viewPulse.startAnimation(pulseAnimation)
+            } else if (mainViewModel.isRunning.value == false) {
+                setTestState(
+                    mainViewModel.connectionMessage.value
+                        ?: getString(R.string.connection_not_connected)
+                )
+                binding.viewPulse.clearAnimation()
+                binding.viewPulse.visibility = View.INVISIBLE
+            }
         }
         mainViewModel.universalUpdateStatus.observe(this) { status ->
             if (status.isNullOrEmpty()) {
@@ -353,16 +386,9 @@ class MainActivity : BaseActivity() {
                 val upload = V2RayServiceManager.queryStats(AppConfig.TAG_PROXY, AppConfig.UPLINK)
                 val download = V2RayServiceManager.queryStats(AppConfig.TAG_PROXY, AppConfig.DOWNLINK)
 
-                // Note: queryStats returns total bytes. We need to calculate rate or if V2RayServiceManager handles it.
-                // Looking at typical implementations, queryStats usually returns CURRENT value.
-                // However, without a diff, it's total.
-                // For simplicity in this "visualizer", let's assume we get a value and format it.
-                // If it is total bytes, we need to diff it.
-                // Let's implement a simple diff mechanism.
-
-
                 withContext(Dispatchers.Main) {
-                     updateTrafficUI(upload, download)
+                    updateTrafficUI(upload, download)
+                    updateActiveProfile()
                 }
                 delay(1000)
             }
@@ -384,6 +410,14 @@ class MainActivity : BaseActivity() {
 
         binding.tvUploadSpeed.text = getSpeedString(upDiff)
         binding.tvDownloadSpeed.text = getSpeedString(downDiff)
+        binding.tvUploadTotal.text = getString(
+            R.string.connection_total_sent,
+            formatDataSize(totalUpload)
+        )
+        binding.tvDownloadTotal.text = getString(
+            R.string.connection_total_received,
+            formatDataSize(totalDownload)
+        )
     }
 
     private fun getSpeedString(bytes: Long): String {
@@ -394,6 +428,28 @@ class MainActivity : BaseActivity() {
         } else {
             String.format("%.1f MB/s", bytes / (1024f * 1024f))
         }
+    }
+
+    private fun formatDataSize(bytes: Long): String {
+        if (bytes < 1024) return "$bytes B"
+
+        val units = arrayOf("KB", "MB", "GB", "TB")
+        var value = bytes.toDouble()
+        var unit = -1
+        do {
+            value /= 1024
+            unit++
+        } while (value >= 1024 && unit < units.lastIndex)
+
+        return String.format("%.1f %s", value, units[unit])
+    }
+
+    fun updateActiveProfile() {
+        val selected = MmkvManager.getSelectServer()
+            ?.let { MmkvManager.decodeServerConfig(it)?.remarks }
+            ?.takeIf { it.isNotBlank() }
+            ?: getString(R.string.connection_no_profile)
+        binding.tvActiveProfile.text = getString(R.string.connection_active_profile, selected)
     }
 
     private fun stopTrafficMonitor() {
@@ -407,20 +463,25 @@ class MainActivity : BaseActivity() {
         // ... (Logic kept if needed, but not used in UI)
     }
 
-    private fun startV2Ray() {
+    private fun startV2Ray(): Boolean {
         if (MmkvManager.getSelectServer().isNullOrEmpty()) {
             if (mainViewModel.serversCache.isNotEmpty()) {
                 val firstGuid = mainViewModel.serversCache[0].guid
                 MmkvManager.setSelectServer(firstGuid)
                 adapter.notifyDataSetChanged()
             } else {
-                toast(R.string.title_file_chooser)
-                return
+                mainViewModel.isLoading.value = false
+                mainViewModel.connectionMessage.value = getString(R.string.connection_error_no_profile)
+                return false
             }
         }
 
         com.v2ray.ang.handler.V2rayConfigManager.overrideSni = null
-        V2RayServiceManager.startVService(this)
+        val started = V2RayServiceManager.startVService(this)
+        if (!started) {
+            mainViewModel.isLoading.value = false
+        }
+        return started
     }
 
     private var hasShownAdForSession = false
@@ -435,11 +496,19 @@ class MainActivity : BaseActivity() {
                 delay(500L)
                 withContext(Dispatchers.Main) {
                     when {
-                        count > 0 -> {
-                            toast(getString(R.string.title_import_config_count, count))
+                        count > 0 && countSub > 0 -> {
+                            toastSuccess(getString(R.string.import_summary_profiles_and_subscriptions, count, countSub))
                             mainViewModel.reloadServerList()
                         }
-                        else -> toastError(R.string.toast_failure)
+                        count > 0 -> {
+                            toastSuccess(getString(R.string.import_summary_profiles, count))
+                            mainViewModel.reloadServerList()
+                        }
+                        countSub > 0 -> {
+                            toastSuccess(getString(R.string.import_summary_subscriptions, countSub))
+                            mainViewModel.reloadServerList()
+                        }
+                        else -> toastError(R.string.import_summary_none)
                     }
                     binding.pbWaiting.hide()
                 }

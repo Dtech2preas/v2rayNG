@@ -84,44 +84,57 @@ data class ProfileItem(
     }
 
     override fun equals(other: Any?): Boolean {
-        if (other == null) return false
-        val obj = other as ProfileItem
+        if (this === other) return true
+        if (other !is ProfileItem) return false
 
-        return (this.server == obj.server
-                && this.serverPort == obj.serverPort
-                && this.password == obj.password
-                && this.method == obj.method
-                && this.flow == obj.flow
-                && this.username == obj.username
+        return (this.configType == other.configType
+                && this.server == other.server
+                && this.serverPort == other.serverPort
+                && this.password == other.password
+                && this.method == other.method
+                && this.flow == other.flow
+                && this.username == other.username
 
-                && this.network == obj.network
-                && this.headerType == obj.headerType
-                && this.host == obj.host
-                && this.path == obj.path
-                && this.seed == obj.seed
-                && this.quicSecurity == obj.quicSecurity
-                && this.quicKey == obj.quicKey
-                && this.mode == obj.mode
-                && this.serviceName == obj.serviceName
-                && this.authority == obj.authority
-                && this.xhttpMode == obj.xhttpMode
+                && this.network == other.network
+                && this.headerType == other.headerType
+                && this.host == other.host
+                && this.path == other.path
+                && this.seed == other.seed
+                && this.quicSecurity == other.quicSecurity
+                && this.quicKey == other.quicKey
+                && this.mode == other.mode
+                && this.serviceName == other.serviceName
+                && this.authority == other.authority
+                && this.xhttpMode == other.xhttpMode
+                && this.xhttpExtra == other.xhttpExtra
 
-                && this.security == obj.security
-                && this.sni == obj.sni
-                && this.alpn == obj.alpn
-                && this.fingerPrint == obj.fingerPrint
-                && this.publicKey == obj.publicKey
-                && this.shortId == obj.shortId
+                && this.security == other.security
+                && this.sni == other.sni
+                && this.alpn == other.alpn
+                && this.fingerPrint == other.fingerPrint
+                && this.insecure == other.insecure
+                && this.echConfigList == other.echConfigList
+                && this.echForceQuery == other.echForceQuery
+                && this.publicKey == other.publicKey
+                && this.shortId == other.shortId
+                && this.spiderX == other.spiderX
+                && this.mldsa65Verify == other.mldsa65Verify
 
-                && this.secretKey == obj.secretKey
-                && this.localAddress == obj.localAddress
-                && this.reserved == obj.reserved
-                && this.mtu == obj.mtu
+                && this.secretKey == other.secretKey
+                && this.preSharedKey == other.preSharedKey
+                && this.localAddress == other.localAddress
+                && this.reserved == other.reserved
+                && this.mtu == other.mtu
 
-                && this.obfsPassword == obj.obfsPassword
-                && this.portHopping == obj.portHopping
-                && this.portHoppingInterval == obj.portHoppingInterval
-                && this.pinSHA256 == obj.pinSHA256
+                && this.obfsPassword == other.obfsPassword
+                && this.portHopping == other.portHopping
+                && this.portHoppingInterval == other.portHoppingInterval
+                && this.pinSHA256 == other.pinSHA256
+                && this.bandwidthDown == other.bandwidthDown
+                && this.bandwidthUp == other.bandwidthUp
+                && this.policyGroupType == other.policyGroupType
+                && this.policyGroupSubscriptionId == other.policyGroupSubscriptionId
+                && this.policyGroupFilter == other.policyGroupFilter
                 )
     }
 }

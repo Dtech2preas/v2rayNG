@@ -149,6 +149,7 @@ class MainRecyclerAdapter(val activity: MainActivity) : RecyclerView.Adapter<Mai
         val selected = MmkvManager.getSelectServer()
         if (guid != selected) {
             MmkvManager.setSelectServer(guid)
+            mActivity.updateActiveProfile()
             if (!TextUtils.isEmpty(selected)) {
                 notifyItemChanged(mActivity.mainViewModel.getPosition(selected.orEmpty()))
             }
