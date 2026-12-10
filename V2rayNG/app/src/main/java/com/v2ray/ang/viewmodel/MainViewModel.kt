@@ -87,7 +87,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val m = (seconds % 3600) / 60
                 val s = seconds % 60
                 val timeStr = String.format("%02d:%02d:%02d", h, m, s)
-                remainingTime.postValue("Time Left: $timeStr")
+                remainingTime.postValue(
+                    getApplication<Application>().getString(R.string.home_time_left, timeStr)
+                )
                 delay(1000)
             }
         }

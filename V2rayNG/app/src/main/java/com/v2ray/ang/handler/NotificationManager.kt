@@ -35,12 +35,24 @@ object NotificationManager {
     private var mBuilder: NotificationCompat.Builder? = null
     private var speedNotificationJob: Job? = null
     private var mNotificationManager: NotificationManager? = null
+    private var mainActivityVisible = false
+
+    /** Keeps the UI and notification from consuming the core's reset-on-read counters together. */
+    fun setMainActivityVisible(visible: Boolean, currentConfig: ProfileItem?) {
+        mainActivityVisible = visible
+        if (visible) {
+            stopSpeedNotification(currentConfig)
+        } else {
+            startSpeedNotification(currentConfig)
+        }
+    }
 
     /**
      * Starts the speed notification.
      * @param currentConfig The current profile configuration.
      */
     fun startSpeedNotification(currentConfig: ProfileItem?) {
+        if (mainActivityVisible) return
         if (MmkvManager.decodeSettingsBool(AppConfig.PREF_SPEED_ENABLED) != true) return
         if (speedNotificationJob != null || V2RayServiceManager.isRunning() == false) return
 

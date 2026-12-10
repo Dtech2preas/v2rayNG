@@ -40,7 +40,9 @@ import com.v2ray.ang.extension.toastError
 import com.v2ray.ang.extension.toastSuccess
 import com.v2ray.ang.handler.AngConfigManager
 import com.v2ray.ang.handler.MmkvManager
+import com.v2ray.ang.handler.NotificationManager
 import com.v2ray.ang.handler.V2RayServiceManager
+import com.v2ray.ang.util.TrafficRate
 import com.v2ray.ang.util.Utils
 import com.v2ray.ang.viewmodel.MainViewModel
 import kotlinx.coroutines.Dispatchers
@@ -49,6 +51,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 class MainActivity : BaseActivity() {
     private val binding by lazy {
@@ -209,6 +212,20 @@ class MainActivity : BaseActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        NotificationManager.setMainActivityVisible(true, selectedProfile())
+        if (mainViewModel.isRunning.value == true) {
+            startTrafficMonitor()
+        }
+    }
+
+    override fun onStop() {
+        stopTrafficMonitor()
+        NotificationManager.setMainActivityVisible(false, selectedProfile())
+        super.onStop()
+    }
+
     private fun handleConnectClick() {
         if (mainViewModel.isRunning.value == true) {
             mainViewModel.connectionMessage.value = null
@@ -274,7 +291,7 @@ class MainActivity : BaseActivity() {
         mainViewModel.updateTestResultAction.observe(this) { setTestState(it) }
         mainViewModel.connectionMessage.observe(this) { message ->
             if (!message.isNullOrBlank()) {
-                setTestState(message)
+                updateConnectionStatus(message)
             }
         }
         mainViewModel.remainingTime.observe(this) { timeStr ->
@@ -284,7 +301,7 @@ class MainActivity : BaseActivity() {
             adapter.isRunning = isRunning
             if (isRunning) {
                 // Connected State
-                binding.ivConnectIcon.setImageResource(R.drawable.ic_stop_24dp) // Ensure this resource exists or use android default
+                binding.ivConnectIcon.setImageResource(R.drawable.ic_stop_24dp)
                 binding.viewPulse.visibility = View.VISIBLE
                 binding.viewPulse.startAnimation(pulseAnimation)
 
@@ -297,7 +314,7 @@ class MainActivity : BaseActivity() {
                 binding.chronometer.start()
 
                 updateActiveProfile()
-                setTestState(getString(R.string.connection_connected))
+                updateConnectionStatus(getString(R.string.connection_status_connected))
                 binding.layoutTest.isFocusable = true
                 startTrafficMonitor()
                 mainViewModel.testCurrentServerRealPing()
@@ -320,7 +337,7 @@ class MainActivity : BaseActivity() {
             } else {
                 hasShownAdForSession = false
                 // Disconnected State
-                binding.ivConnectIcon.setImageResource(android.R.drawable.ic_lock_power_off)
+                binding.ivConnectIcon.setImageResource(R.drawable.ic_power_24dp)
                 binding.viewPulse.clearAnimation()
                 binding.viewPulse.visibility = View.INVISIBLE
 
@@ -329,37 +346,34 @@ class MainActivity : BaseActivity() {
                 binding.chronometer.base = SystemClock.elapsedRealtime()
 
                 if (mainViewModel.isLoading.value == true) {
-                    setTestState(
+                    updateConnectionStatus(
                         mainViewModel.connectionMessage.value
                             ?: getString(R.string.connection_connecting)
                     )
                 } else {
-                    setTestState(
+                    updateConnectionStatus(
                         mainViewModel.connectionMessage.value
                             ?: getString(R.string.connection_not_connected)
                     )
                 }
                 binding.layoutTest.isFocusable = false
                 stopTrafficMonitor()
-                // Reset speeds
-                binding.tvUploadSpeed.text = "0 KB/s"
-                binding.tvDownloadSpeed.text = "0 KB/s"
-                binding.tvUploadTotal.text = getString(R.string.connection_total_sent, "0 B")
-                binding.tvDownloadTotal.text = getString(R.string.connection_total_received, "0 B")
+                binding.tvUploadSpeed.text = getSpeedString(0)
+                binding.tvDownloadSpeed.text = getSpeedString(0)
                 updateActiveProfile()
             }
         }
         mainViewModel.isLoading.observe(this) { isLoading ->
             binding.btnConnectContainer.isEnabled = !isLoading
             if (isLoading) {
-                setTestState(
+                updateConnectionStatus(
                     mainViewModel.connectionMessage.value
                         ?: getString(R.string.connection_connecting)
                 )
                 binding.viewPulse.visibility = View.VISIBLE
                 binding.viewPulse.startAnimation(pulseAnimation)
             } else if (mainViewModel.isRunning.value == false) {
-                setTestState(
+                updateConnectionStatus(
                     mainViewModel.connectionMessage.value
                         ?: getString(R.string.connection_not_connected)
                 )
@@ -380,60 +394,51 @@ class MainActivity : BaseActivity() {
     }
 
     private fun startTrafficMonitor() {
+        if (trafficMonitorJob?.isActive == true) return
+
         trafficMonitorJob?.cancel()
         trafficMonitorJob = lifecycleScope.launch(Dispatchers.IO) {
+            var lastSampleTime = SystemClock.elapsedRealtime()
+            var hasBaseline = false
             while (isActive) {
-                val upload = V2RayServiceManager.queryStats(AppConfig.TAG_PROXY, AppConfig.UPLINK)
-                val download = V2RayServiceManager.queryStats(AppConfig.TAG_PROXY, AppConfig.DOWNLINK)
+                val uploadedBytes = queryTrafficBytes(AppConfig.UPLINK)
+                val downloadedBytes = queryTrafficBytes(AppConfig.DOWNLINK)
+                val sampleTime = SystemClock.elapsedRealtime()
+                val elapsedMillis = (sampleTime - lastSampleTime).coerceAtLeast(1L)
+                lastSampleTime = sampleTime
 
                 withContext(Dispatchers.Main) {
-                    updateTrafficUI(upload, download)
-                    updateActiveProfile()
+                    // The handoff sample may span longer than the UI polling interval.
+                    val uploadRate = if (hasBaseline) {
+                        TrafficRate.bytesPerSecond(uploadedBytes, elapsedMillis)
+                    } else {
+                        0L
+                    }
+                    val downloadRate = if (hasBaseline) {
+                        TrafficRate.bytesPerSecond(downloadedBytes, elapsedMillis)
+                    } else {
+                        0L
+                    }
+                    updateTrafficUI(uploadRate, downloadRate)
                 }
-                delay(1000)
+                hasBaseline = true
+                delay(1_000L)
             }
         }
     }
 
-    private var lastUpload = 0L
-    private var lastDownload = 0L
-
-    private fun updateTrafficUI(totalUpload: Long, totalDownload: Long) {
-        // Calculate speed based on diff (assuming queryStats returns accumulated total)
-        // If queryStats returns 0, it might mean reset.
-
-        val upDiff = if (totalUpload >= lastUpload) totalUpload - lastUpload else totalUpload
-        val downDiff = if (totalDownload >= lastDownload) totalDownload - lastDownload else totalDownload
-
-        lastUpload = totalUpload
-        lastDownload = totalDownload
-
-        binding.tvUploadSpeed.text = getSpeedString(upDiff)
-        binding.tvDownloadSpeed.text = getSpeedString(downDiff)
-        binding.tvUploadTotal.text = getString(
-            R.string.connection_total_sent,
-            formatDataSize(totalUpload)
-        )
-        binding.tvDownloadTotal.text = getString(
-            R.string.connection_total_received,
-            formatDataSize(totalDownload)
-        )
-    }
-
-    private fun getSpeedString(bytes: Long): String {
-        return if (bytes < 1024) {
-            "$bytes B/s"
-        } else if (bytes < 1024 * 1024) {
-            String.format("%.1f KB/s", bytes / 1024f)
-        } else {
-            String.format("%.1f MB/s", bytes / (1024f * 1024f))
+    private fun queryTrafficBytes(direction: String): Long {
+        val tags = selectedProfile()?.getAllOutboundTags().orEmpty()
+            .filterNot { it == AppConfig.TAG_BLOCKED }
+        return tags.sumOf { tag ->
+            V2RayServiceManager.queryStats(tag, direction).coerceAtLeast(0L)
         }
     }
 
-    private fun formatDataSize(bytes: Long): String {
-        if (bytes < 1024) return "$bytes B"
+    private fun getSpeedString(bytes: Long): String {
+        if (bytes < 1024) return "$bytes B/s"
 
-        val units = arrayOf("KB", "MB", "GB", "TB")
+        val units = arrayOf("KB/s", "MB/s", "GB/s")
         var value = bytes.toDouble()
         var unit = -1
         do {
@@ -441,8 +446,22 @@ class MainActivity : BaseActivity() {
             unit++
         } while (value >= 1024 && unit < units.lastIndex)
 
-        return String.format("%.1f %s", value, units[unit])
+        return String.format(Locale.getDefault(), "%.1f %s", value, units[unit])
     }
+
+    private fun updateConnectionStatus(message: String) {
+        binding.tvConnectionStatus.text = message
+        val colorResource = when {
+            mainViewModel.isRunning.value == true -> R.color.colorPing
+            mainViewModel.isLoading.value == true -> R.color.colorBlueBright
+            else -> R.color.colorTextSecondary
+        }
+        binding.viewConnectionIndicator.backgroundTintList =
+            ColorStateList.valueOf(ContextCompat.getColor(this, colorResource))
+    }
+
+    private fun selectedProfile() = MmkvManager.getSelectServer()
+        ?.let { MmkvManager.decodeServerConfig(it) }
 
     fun updateActiveProfile() {
         val selected = MmkvManager.getSelectServer()
@@ -454,8 +473,7 @@ class MainActivity : BaseActivity() {
 
     private fun stopTrafficMonitor() {
         trafficMonitorJob?.cancel()
-        lastUpload = 0L
-        lastDownload = 0L
+        trafficMonitorJob = null
     }
 
 

@@ -266,10 +266,10 @@ object V2RayServiceManager {
     }
 
     /**
-     * Queries the statistics for a given tag and link.
+     * Reads and resets bytes accumulated for a given tag and link since the previous query.
      * @param tag The tag to query.
      * @param link The link to query.
-     * @return The statistics value.
+     * @return Bytes accumulated since the previous query, or zero when no counter is available.
      */
     fun queryStats(tag: String, link: String): Long {
         return coreController.queryStats(tag, link)

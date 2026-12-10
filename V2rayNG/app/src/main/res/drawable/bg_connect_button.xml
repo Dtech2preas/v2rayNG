@@ -5,5 +5,5 @@
         android:startColor="@color/colorGradientStart"
         android:endColor="@color/colorGradientEnd"
         android:type="linear" />
-    <stroke android:width="2dp" android:color="#FFFFFF" />
+    <stroke android:width="2dp" android:color="#8AD8FF" />
 </shape>

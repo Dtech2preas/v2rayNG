@@ -2,11 +2,27 @@
 <resources>
     <string name="app_name">DTECH VPN</string>
     <string name="brand_home_title">DTECH VPN</string>
-    <string name="brand_home_subtitle">SECURE NETWORK</string>
-    <string name="brand_tagline">DTECH ECOSYSTEM</string>
-    <string name="brand_logo_description">D-TECH eagle logo</string>
-    <string name="app_tile_name">D-TECH</string>
-    <string name="app_widget_name">D-TECH Switch</string>
+    <string name="brand_home_subtitle">PRIVATE CONNECTION</string>
+    <string name="brand_tagline">DTECH SECURE NETWORK</string>
+    <string name="brand_logo_description">DTECH VPN logo</string>
+    <string name="app_tile_name">DTECH</string>
+    <string name="app_widget_name">DTECH VPN Switch</string>
+    <string name="home_refresh">Refresh servers and rules</string>
+    <string name="home_settings">Settings</string>
+    <string name="home_toggle_connection">Toggle VPN connection</string>
+    <string name="home_session_time">SESSION</string>
+    <string name="home_time_left_placeholder">Time left --:--:--</string>
+    <string name="home_time_left">Time left: %1$s</string>
+    <string name="home_add_time">Add time</string>
+    <string name="home_traffic_title">LIVE TRAFFIC</string>
+    <string name="home_upload">UPLOAD</string>
+    <string name="home_download">DOWNLOAD</string>
+    <string name="home_action_import">Import</string>
+    <string name="home_action_scan">Scanner</string>
+    <string name="home_action_ping">Ping test</string>
+    <string name="home_section_servers">Your servers</string>
+    <string name="home_server_hint">Tap a server to select</string>
+    <string name="connection_status_connected">Connected</string>
     <string name="app_tile_first_use">First use of this feature, please use the app to add server</string>
     <string name="navigation_drawer_open">Open navigation drawer</string>
     <string name="navigation_drawer_close">Close navigation drawer</string>
@@ -16,7 +32,7 @@
     <string name="pull_down_to_refresh">Please pull down to refresh!</string>
 
     <!-- Notifications -->
-    <string name="notification_action_stop_v2ray">Stop D-TECH Service</string>
+    <string name="notification_action_stop_v2ray">Stop DTECH VPN</string>
     <string name="toast_permission_denied">Unable to obtain the permission</string>
     <string name="toast_permission_denied_notification">Unable to obtain the notification permission</string>
     <string name="notification_action_more">Click for more</string>
