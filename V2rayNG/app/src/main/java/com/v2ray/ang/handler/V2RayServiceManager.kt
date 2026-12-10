@@ -25,6 +25,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import libv2ray.CoreCallbackHandler
 import libv2ray.CoreController
 import libv2ray.Libv2ray
@@ -37,6 +38,7 @@ object V2RayServiceManager {
     private var currentConfig: ProfileItem? = null
     var startTime: Long = 0
     private var timeMonitorJob: Job? = null
+    private var networkRestartJob: Job? = null
 
     var serviceControl: SoftReference<ServiceControl>? = null
         set(value) {
@@ -55,8 +57,7 @@ object V2RayServiceManager {
             context.toast(R.string.app_tile_first_use)
             return false
         }
-        startContextService(context)
-        return true
+        return startContextService(context)
     }
 
     /**
@@ -64,11 +65,11 @@ object V2RayServiceManager {
      * @param context The context from which the service is started.
      * @param guid The GUID of the server configuration to use (optional).
      */
-    fun startVService(context: Context, guid: String? = null) {
+    fun startVService(context: Context, guid: String? = null): Boolean {
         if (guid != null) {
             MmkvManager.setSelectServer(guid)
         }
-        startContextService(context)
+        return startContextService(context)
     }
 
     /**
@@ -76,6 +77,7 @@ object V2RayServiceManager {
      * @param context The context from which the service is stopped.
      */
     fun stopVService(context: Context) {
+        networkRestartJob?.cancel()
         context.toast(R.string.toast_services_stop)
         MessageUtil.sendMsg2Service(context, AppConfig.MSG_STATE_STOP, "")
     }
@@ -97,17 +99,19 @@ object V2RayServiceManager {
      * Chooses between VPN service or Proxy-only service based on user settings.
      * @param context The context from which the service is started.
      */
-    private fun startContextService(context: Context) {
+    private fun startContextService(context: Context): Boolean {
         if (coreController.isRunning) {
-            return
+            return true
         }
-        val guid = MmkvManager.getSelectServer() ?: return
-        val config = MmkvManager.decodeServerConfig(guid) ?: return
+        val guid = MmkvManager.getSelectServer()
+            ?: return reportStartFailure(context, R.string.connection_error_no_profile)
+        val config = MmkvManager.decodeServerConfig(guid)
+            ?: return reportStartFailure(context, R.string.connection_error_invalid_profile)
         if (config.configType != EConfigType.CUSTOM
             && config.configType != EConfigType.POLICYGROUP
             && !Utils.isValidUrl(config.server)
             && !Utils.isPureIpAddress(config.server.orEmpty())
-        ) return
+        ) return reportStartFailure(context, R.string.connection_error_invalid_profile)
 //        val result = V2rayConfigUtil.getV2rayConfig(context, guid)
 //        if (!result.status) return
 
@@ -121,7 +125,18 @@ object V2RayServiceManager {
         } else {
             Intent(context.applicationContext, V2RayProxyOnlyService::class.java)
         }
-        ContextCompat.startForegroundService(context, intent)
+        return try {
+            ContextCompat.startForegroundService(context, intent)
+            true
+        } catch (e: Exception) {
+            Log.e(AppConfig.TAG, "Failed to start V2Ray foreground service", e)
+            reportStartFailure(context, R.string.connection_error_generic)
+        }
+    }
+
+    private fun reportStartFailure(context: Context, messageRes: Int): Boolean {
+        MessageUtil.sendMsg2UI(context, AppConfig.MSG_STATE_START_FAILURE, context.getString(messageRes))
+        return false
     }
 
     /**
@@ -135,11 +150,13 @@ object V2RayServiceManager {
         }
 
         val service = getService() ?: return false
-        val guid = MmkvManager.getSelectServer() ?: return false
-        val config = MmkvManager.decodeServerConfig(guid) ?: return false
+        val guid = MmkvManager.getSelectServer()
+            ?: return reportStartFailure(service, R.string.connection_error_no_profile)
+        val config = MmkvManager.decodeServerConfig(guid)
+            ?: return reportStartFailure(service, R.string.connection_error_invalid_profile)
         val result = V2rayConfigManager.getV2rayConfig(service, guid)
         if (!result.status)
-            return false
+            return reportStartFailure(service, R.string.connection_error_config)
 
         try {
             val mFilter = IntentFilter(AppConfig.BROADCAST_ACTION_SERVICE)
@@ -149,7 +166,7 @@ object V2RayServiceManager {
             ContextCompat.registerReceiver(service, mMsgReceive, mFilter, Utils.receiverFlags())
         } catch (e: Exception) {
             Log.e(AppConfig.TAG, "Failed to register broadcast receiver", e)
-            return false
+            return reportStartFailure(service, R.string.connection_error_generic)
         }
 
         currentConfig = config
@@ -158,13 +175,13 @@ object V2RayServiceManager {
             coreController.startLoop(result.content)
         } catch (e: Exception) {
             Log.e(AppConfig.TAG, "Failed to start Core loop", e)
-            return false
+            stopCoreLoop()
+            return reportStartFailure(service, R.string.connection_error_core)
         }
 
         if (coreController.isRunning == false) {
-            MessageUtil.sendMsg2UI(service, AppConfig.MSG_STATE_START_FAILURE, "")
-            NotificationManager.cancelNotification()
-            return false
+            stopCoreLoop()
+            return reportStartFailure(service, R.string.connection_error_core)
         }
 
         try {
@@ -187,7 +204,8 @@ object V2RayServiceManager {
             PluginServiceManager.runPlugin(service, config, result.socksPort)
         } catch (e: Exception) {
             Log.e(AppConfig.TAG, "Failed to startup service", e)
-            return false
+            stopCoreLoop()
+            return reportStartFailure(service, R.string.connection_error_generic)
         }
         return true
     }
@@ -387,9 +405,22 @@ object V2RayServiceManager {
 
                 AppConfig.MSG_STATE_RESTART -> {
                     Log.i(AppConfig.TAG, "Restart Service")
-                    serviceControl.stopService()
-                    Thread.sleep(500L)
-                    startVService(serviceControl.getService())
+                    val context = serviceControl.getService().applicationContext
+                    networkRestartJob?.cancel()
+                    networkRestartJob = CoroutineScope(Dispatchers.Main).launch {
+                        serviceControl.stopService()
+                        val stopped = withTimeoutOrNull(5_000L) {
+                            while (coreController.isRunning) {
+                                delay(100L)
+                            }
+                            true
+                        } == true
+                        if (stopped) {
+                            startVService(context)
+                        } else {
+                            reportStartFailure(context, R.string.connection_error_core)
+                        }
+                    }
                 }
 
                 AppConfig.MSG_MEASURE_DELAY -> {

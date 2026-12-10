@@ -1,15 +1,11 @@
 package com.v2ray.ang.ui
 
-import android.Manifest
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.tencent.mmkv.MMKV
 import com.v2ray.ang.AppConfig
@@ -34,6 +30,7 @@ import java.util.Locale
 
 class BackupActivity : BaseActivity() {
     private val binding by lazy { ActivityBackupBinding.inflate(layoutInflater) }
+    private var pendingShareFile: File? = null
 
     private val config_backup_options: Array<out String> by lazy {
         resources.getStringArray(R.array.config_backup_options)
@@ -43,33 +40,23 @@ class BackupActivity : BaseActivity() {
         private const val BACKUP_FILE_NAME = "backup_ng.zip"
     }
 
-    private val requestPermissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { isGranted ->
-            if (isGranted) {
-                try {
-                    showFileChooser()
-                } catch (e: Exception) {
-                    Log.e(AppConfig.TAG, "Failed to show file chooser", e)
-                }
-            } else {
-                toast(R.string.toast_permission_denied)
-            }
-        }
-
     private val createBackupFile =
         registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
             if (uri != null) {
+                var cachedBackup: File? = null
                 try {
                     val ret = backupConfigurationToCache()
                     if (ret.first) {
+                        val backupFile = File(ret.second)
+                        cachedBackup = backupFile
                         // Copy the cached zip file to user-selected location
-                        contentResolver.openOutputStream(uri)?.use { output ->
-                            File(ret.second).inputStream().use { input ->
-                                input.copyTo(output)
+                        val output = contentResolver.openOutputStream(uri)
+                            ?: throw IllegalStateException("Could not open the selected backup destination")
+                        output.use { destination ->
+                            backupFile.inputStream().use { input ->
+                                input.copyTo(destination)
                             }
                         }
-                        // Clean up cache file
-                        File(ret.second).delete()
                         toastSuccess(R.string.toast_success)
                     } else {
                         toastError(R.string.toast_failure)
@@ -77,6 +64,8 @@ class BackupActivity : BaseActivity() {
                 } catch (e: Exception) {
                     Log.e(AppConfig.TAG, "Failed to backup configuration", e)
                     toastError(R.string.toast_failure)
+                } finally {
+                    cachedBackup?.delete()
                 }
             }
         }
@@ -102,6 +91,7 @@ class BackupActivity : BaseActivity() {
         binding.layoutShare.setOnClickListener {
             val ret = backupConfigurationToCache()
             if (ret.first) {
+                pendingShareFile = File(ret.second)
                 startActivity(
                     Intent.createChooser(
                         Intent(Intent.ACTION_SEND).setType("application/zip")
@@ -124,8 +114,8 @@ class BackupActivity : BaseActivity() {
                 .setTitle(R.string.title_configuration_restore)
                 .setItems(config_backup_options) { dialog, which ->
                     when (which) {
-                        0 -> restoreViaLocal()
-                        1 -> restoreViaWebDav()
+                        0 -> confirmRestore { restoreViaLocal() }
+                        1 -> confirmRestore { restoreViaWebDav() }
                     }
                 }
                 .show()
@@ -134,6 +124,12 @@ class BackupActivity : BaseActivity() {
         binding.layoutWebdavConfigSetting.setOnClickListener {
             showWebDavSettingsDialog()
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        pendingShareFile?.delete()
+        pendingShareFile = null
     }
 
     /**
@@ -154,27 +150,30 @@ class BackupActivity : BaseActivity() {
             return Pair(false, "")
         }
 
-        if (ZipUtil.zipFromFolder(backupDir, outputZipFilePath)) {
-            return Pair(true, outputZipFilePath)
-        } else {
-            return Pair(false, "")
+        val zipped = try {
+            ZipUtil.zipFromFolder(backupDir, outputZipFilePath)
+        } finally {
+            File(backupDir).deleteRecursively()
         }
+        return if (zipped) Pair(true, outputZipFilePath) else Pair(false, "")
     }
 
     private fun restoreConfiguration(zipFile: File): Boolean {
-        val backupDir = this.cacheDir.absolutePath + "/${System.currentTimeMillis()}"
-
-        if (!ZipUtil.unzipToFolder(zipFile, backupDir)) {
-            return false
+        val backupDir = File(cacheDir, "restore_${System.currentTimeMillis()}")
+        return try {
+            if (!ZipUtil.unzipToFolder(zipFile, backupDir.absolutePath)) {
+                false
+            } else {
+                MMKV.restoreAllFromDirectory(backupDir.absolutePath) > 0
+            }
+        } finally {
+            backupDir.deleteRecursively()
         }
-
-        val count = MMKV.restoreAllFromDirectory(backupDir)
-        return count > 0
     }
 
     private fun showFileChooser() {
         val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
-            type = "*/*"
+            type = "application/zip"
             addCategory(Intent.CATEGORY_OPENABLE)
         }
 
@@ -190,22 +189,34 @@ class BackupActivity : BaseActivity() {
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             val uri = result.data?.data
             if (result.resultCode == RESULT_OK && uri != null) {
-                try {
-                    val targetFile =
-                        File(this.cacheDir.absolutePath, "${System.currentTimeMillis()}.zip")
-                    contentResolver.openInputStream(uri).use { input ->
-                        targetFile.outputStream().use { fileOut ->
-                            input?.copyTo(fileOut)
+                val targetFile = File(cacheDir, "${System.currentTimeMillis()}.zip")
+                binding.pbWaiting.show()
+                lifecycleScope.launch(Dispatchers.IO) {
+                    var restored = false
+                    try {
+                        val input = contentResolver.openInputStream(uri)
+                            ?: throw IllegalStateException("Could not read the selected backup")
+                        input.use { source ->
+                            targetFile.outputStream().use { output ->
+                                source.copyTo(output)
+                            }
                         }
+                        restored = restoreConfiguration(targetFile)
+                    } catch (e: Exception) {
+                        Log.e(AppConfig.TAG, "Error during file restore", e)
+                    } finally {
+                        targetFile.delete()
                     }
-                    if (restoreConfiguration(targetFile)) {
-                        toastSuccess(R.string.toast_success)
-                    } else {
-                        toastError(R.string.toast_failure)
+
+                    withContext(Dispatchers.Main) {
+                        if (restored) {
+                            setResult(RESULT_OK, Intent().putExtra("config_restored", true))
+                            toastSuccess(R.string.toast_success)
+                        } else {
+                            toastError(R.string.toast_failure)
+                        }
+                        binding.pbWaiting.hide()
                     }
-                } catch (e: Exception) {
-                    Log.e(AppConfig.TAG, "Error during file restore", e)
-                    toastError(R.string.toast_failure)
                 }
             }
         }
@@ -220,21 +231,20 @@ class BackupActivity : BaseActivity() {
     }
 
     private fun restoreViaLocal() {
-        val permission =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                Manifest.permission.READ_MEDIA_IMAGES
-            } else {
-                Manifest.permission.READ_EXTERNAL_STORAGE
-            }
-        if (ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED) {
-            try {
-                showFileChooser()
-            } catch (e: Exception) {
-                Log.e(AppConfig.TAG, "Failed to show file chooser", e)
-            }
-        } else {
-            requestPermissionLauncher.launch(permission)
+        try {
+            showFileChooser()
+        } catch (e: Exception) {
+            Log.e(AppConfig.TAG, "Failed to show file chooser", e)
         }
+    }
+
+    private fun confirmRestore(onConfirmed: () -> Unit) {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.title_configuration_restore)
+            .setMessage(R.string.restore_confirmation_message)
+            .setPositiveButton(android.R.string.ok) { _, _ -> onConfirmed() }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     private fun backupViaWebDav() {

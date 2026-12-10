@@ -11,6 +11,8 @@ import android.net.NetworkRequest
 import android.net.ProxyInfo
 import android.net.VpnService
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.StrictMode
 import android.util.Log
@@ -22,6 +24,7 @@ import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.NotificationManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.handler.V2RayServiceManager
+import com.v2ray.ang.util.MessageUtil
 import com.v2ray.ang.util.MyContextWrapper
 import com.v2ray.ang.util.Utils
 import com.v2ray.ang.util.VpnRoutePlanner
@@ -31,6 +34,19 @@ class V2RayVpnService : VpnService(), ServiceControl {
     private lateinit var mInterface: ParcelFileDescriptor
     private var isRunning = false
     private var tun2SocksService: Tun2SocksControl? = null
+    private val reconnectHandler = Handler(Looper.getMainLooper())
+    private var lastAvailableNetwork: Network? = null
+    private var currentUnderlyingNetwork: Network? = null
+    private val reconnectAfterNetworkChange = Runnable {
+        if (isRunning && currentUnderlyingNetwork != null && V2RayServiceManager.isRunning()) {
+            MessageUtil.sendMsg2UI(
+                this,
+                AppConfig.MSG_STATE_RESTART,
+                getString(com.v2ray.ang.R.string.connection_reconnecting)
+            )
+            MessageUtil.sendMsg2Service(this, AppConfig.MSG_STATE_RESTART, "")
+        }
+    }
 
     /**destroy
      * Unfortunately registerDefaultNetworkCallback is going to return our VPN interface: https://android.googlesource.com/platform/frameworks/base/+/dda156ab0c5d66ad82bdcf76cda07cbc0a9c8a2e
@@ -55,16 +71,28 @@ class V2RayVpnService : VpnService(), ServiceControl {
     private val defaultNetworkCallback by lazy {
         object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
+                val previousNetwork = lastAvailableNetwork
+                lastAvailableNetwork = network
+                currentUnderlyingNetwork = network
                 setUnderlyingNetworks(arrayOf(network))
+
+                if (previousNetwork != null && previousNetwork != network) {
+                    reconnectHandler.removeCallbacks(reconnectAfterNetworkChange)
+                    reconnectHandler.postDelayed(reconnectAfterNetworkChange, 1_000L)
+                }
             }
 
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-                // it's a good idea to refresh capabilities
-                setUnderlyingNetworks(arrayOf(network))
+                if (currentUnderlyingNetwork == network) {
+                    setUnderlyingNetworks(arrayOf(network))
+                }
             }
 
             override fun onLost(network: Network) {
-                setUnderlyingNetworks(null)
+                if (currentUnderlyingNetwork == network) {
+                    currentUnderlyingNetwork = null
+                    setUnderlyingNetworks(null)
+                }
             }
         }
     }
@@ -86,6 +114,7 @@ class V2RayVpnService : VpnService(), ServiceControl {
 //    }
 
     override fun onDestroy() {
+        reconnectHandler.removeCallbacks(reconnectAfterNetworkChange)
         super.onDestroy()
         NotificationManager.cancelNotification()
     }
@@ -128,6 +157,12 @@ class V2RayVpnService : VpnService(), ServiceControl {
     private fun setupService() {
         val prepare = prepare(this)
         if (prepare != null) {
+            stopV2Ray()
+            MessageUtil.sendMsg2UI(
+                this,
+                AppConfig.MSG_STATE_START_FAILURE,
+                getString(com.v2ray.ang.R.string.connection_error_permission)
+            )
             return
         }
 
@@ -168,8 +203,12 @@ class V2RayVpnService : VpnService(), ServiceControl {
             return true
         } catch (e: Exception) {
             Log.e(AppConfig.TAG, "Failed to establish VPN interface", e)
-            com.v2ray.ang.util.MessageUtil.sendMsg2UI(this, AppConfig.MSG_STATE_START_FAILURE, "")
             stopV2Ray()
+            MessageUtil.sendMsg2UI(
+                this,
+                AppConfig.MSG_STATE_START_FAILURE,
+                getString(com.v2ray.ang.R.string.connection_error_vpn_interface)
+            )
         }
         return false
     }
@@ -317,6 +356,9 @@ class V2RayVpnService : VpnService(), ServiceControl {
                 // ignored
             }
         }
+        reconnectHandler.removeCallbacks(reconnectAfterNetworkChange)
+        lastAvailableNetwork = null
+        currentUnderlyingNetwork = null
 
         tun2SocksService?.stopTun2Socks()
         tun2SocksService = null

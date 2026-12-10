@@ -48,8 +48,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val updateTestResultAction by lazy { MutableLiveData<String>() }
     val universalUpdateStatus by lazy { MutableLiveData<String>() }
     val remainingTime by lazy { MutableLiveData<String>() }
+    val connectionMessage by lazy { MutableLiveData<String?>() }
     private val tcpingTestScope by lazy { CoroutineScope(Dispatchers.IO) }
     private var timePollJob: Job? = null
+    private var isRestarting = false
 
     /**
      * Refer to the official documentation for [registerReceiver](https://developer.android.com/reference/androidx/core/content/ContextCompat#registerReceiver(android.content.Context,android.content.BroadcastReceiver,android.content.IntentFilter,int):
@@ -462,29 +464,52 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         override fun onReceive(ctx: Context?, intent: Intent?) {
             when (intent?.getIntExtra("key", 0)) {
                 AppConfig.MSG_STATE_RUNNING -> {
+                    isRestarting = false
+                    connectionMessage.value = null
                     isRunning.value = true
                     isLoading.value = false
                 }
 
                 AppConfig.MSG_STATE_NOT_RUNNING -> {
                     isRunning.value = false
-                    isLoading.value = false
+                    if (!isRestarting) {
+                        isLoading.value = false
+                        connectionMessage.value = null
+                    }
                 }
 
                 AppConfig.MSG_STATE_START_SUCCESS -> {
                     getApplication<AngApplication>().toastSuccess(R.string.toast_services_success)
+                    isRestarting = false
+                    connectionMessage.value = null
                     isRunning.value = true
                     isLoading.value = false
                 }
 
                 AppConfig.MSG_STATE_START_FAILURE -> {
-                    getApplication<AngApplication>().toastError(R.string.toast_services_failure)
+                    val message = intent.getStringExtra("content")
+                        ?.takeIf { it.isNotBlank() }
+                        ?: getApplication<AngApplication>().getString(R.string.connection_error_generic)
                     isRunning.value = false
                     isLoading.value = false
+                    isRestarting = false
+                    connectionMessage.value = message
+                    getApplication<AngApplication>().toastError(message)
+                }
+
+                AppConfig.MSG_STATE_RESTART -> {
+                    isRestarting = true
+                    isLoading.value = true
+                    connectionMessage.value = intent.getStringExtra("content")
+                        ?: getApplication<AngApplication>().getString(R.string.connection_reconnecting)
                 }
 
                 AppConfig.MSG_STATE_STOP_SUCCESS -> {
                     isRunning.value = false
+                    if (!isRestarting) {
+                        isLoading.value = false
+                        connectionMessage.value = null
+                    }
                 }
 
                 AppConfig.MSG_MEASURE_DELAY_SUCCESS -> {
