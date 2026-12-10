@@ -22,8 +22,8 @@ import com.v2ray.ang.fmt.VlessFmt
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.V2RayServiceManager
 import com.v2ray.ang.util.MessageUtil
+import com.v2ray.ang.util.SniScannerUtil
 import kotlinx.coroutines.*
-import java.util.UUID
 
 class SniScannerActivity : BaseActivity() {
 
@@ -45,6 +45,7 @@ class SniScannerActivity : BaseActivity() {
     private var connectedDeferred: CompletableDeferred<Boolean>? = null
     // Defer for ping result
     private var pingResultDeferred: CompletableDeferred<Long>? = null
+    private var receiverRegistered = false
 
     // Broadcast Receiver
     private val mMsgReceiver = object : BroadcastReceiver() {
@@ -92,6 +93,11 @@ class SniScannerActivity : BaseActivity() {
         }
     }
 
+    override fun onDestroy() {
+        cleanupScan(stopVpn = isScanning)
+        super.onDestroy()
+    }
+
     private fun prepareStartScan() {
         val intent = VpnService.prepare(this)
         if (intent == null) {
@@ -128,7 +134,7 @@ class SniScannerActivity : BaseActivity() {
             return
         }
 
-        val hosts = hostsStr.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val hosts = SniScannerUtil.parseHosts(hostsStr)
         if (hosts.isEmpty()) {
             toast("No valid hosts found")
             return
@@ -145,10 +151,11 @@ class SniScannerActivity : BaseActivity() {
         // Register Receiver
         val filter = IntentFilter(AppConfig.BROADCAST_ACTION_ACTIVITY)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(mMsgReceiver, filter, Context.RECEIVER_EXPORTED)
+            registerReceiver(mMsgReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         } else {
             registerReceiver(mMsgReceiver, filter)
         }
+        receiverRegistered = true
 
         scanJob = lifecycleScope.launch(Dispatchers.Main) {
             appendLog("Starting Scan with ${hosts.size} hosts...")
@@ -234,16 +241,9 @@ class SniScannerActivity : BaseActivity() {
             }
 
             isScanning = false
-            updateUIState(false)
+            cleanupScan(stopVpn = false)
             tvStatus.text = "Status: Scan Finished."
             appendLog("Scan Finished.")
-
-            // Restore original server
-            originalSelectedServer?.let { MmkvManager.setSelectServer(it) }
-            MmkvManager.removeServer(tempGuid)
-            try {
-                 unregisterReceiver(mMsgReceiver)
-            } catch (e: Exception) {}
         }
     }
 
@@ -254,32 +254,44 @@ class SniScannerActivity : BaseActivity() {
     // Called from Receiver
     private fun onDelaySuccess(content: String?) {
         if (pingResultDeferred?.isActive == true) {
-            if (content != null && content.contains("ms")) {
-                 try {
-                     val ms = content.split(" ")[0].toLong()
-                     pingResultDeferred?.complete(ms)
-                 } catch (e: Exception) {
-                     pingResultDeferred?.complete(-1)
-                 }
-            } else {
-                 pingResultDeferred?.complete(-1)
-            }
+            pingResultDeferred?.complete(SniScannerUtil.parseDelayMillis(content) ?: -1L)
         }
     }
 
     private fun stopScan() {
         isScanning = false
         scanJob?.cancel()
-        updateUIState(false)
-        tvStatus.text = "Status: Stopped by user"
-        try {
-            unregisterReceiver(mMsgReceiver)
-        } catch (e: IllegalArgumentException) {
-            // receiver not registered
-        }
+        cleanupScan(stopVpn = true)
+    }
 
-        V2RayServiceManager.stopVService(this)
+    private fun cleanupScan(stopVpn: Boolean) {
+        isScanning = false
+        scanJob?.cancel()
+        updateUIState(false)
+        tvStatus.text = if (stopVpn) "Status: Stopped by user" else "Status: Scan stopped"
+        pingResultDeferred?.cancel()
+        connectedDeferred?.cancel()
+
+        if (stopVpn) {
+            V2RayServiceManager.stopVService(this)
+        }
         originalSelectedServer?.let { MmkvManager.setSelectServer(it) }
+        MmkvManager.removeServer(tempGuid)
+        if (receiverRegistered) {
+            try {
+                unregisterReceiver(mMsgReceiver)
+            } catch (e: IllegalArgumentException) {
+                // Receiver was already unregistered.
+            }
+            receiverRegistered = false
+        }
+    }
+
+    override fun onStop() {
+        if (isFinishing) {
+            cleanupScan(stopVpn = isScanning)
+        }
+        super.onStop()
     }
 
     private fun updateUIState(scanning: Boolean) {
