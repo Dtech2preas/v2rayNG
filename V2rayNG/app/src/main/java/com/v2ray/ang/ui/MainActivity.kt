@@ -435,6 +435,11 @@ class MainActivity : BaseActivity() {
         }
     }
 
+    private fun updateTrafficUI(uploadRate: Long, downloadRate: Long) {
+        binding.tvUploadSpeed.text = getSpeedString(uploadRate)
+        binding.tvDownloadSpeed.text = getSpeedString(downloadRate)
+    }
+
     private fun getSpeedString(bytes: Long): String {
         if (bytes < 1024) return "$bytes B/s"
 
