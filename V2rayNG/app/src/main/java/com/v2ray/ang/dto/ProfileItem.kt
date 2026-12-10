@@ -137,4 +137,18 @@ data class ProfileItem(
                 && this.policyGroupFilter == other.policyGroupFilter
                 )
     }
+
+    override fun hashCode(): Int {
+        return listOf(
+            configType, server, serverPort, password, method, flow, username,
+            network, headerType, host, path, seed, quicSecurity, quicKey, mode,
+            serviceName, authority, xhttpMode, xhttpExtra,
+            security, sni, alpn, fingerPrint, insecure, echConfigList, echForceQuery,
+            publicKey, shortId, spiderX, mldsa65Verify,
+            secretKey, preSharedKey, localAddress, reserved, mtu,
+            obfsPassword, portHopping, portHoppingInterval, pinSHA256,
+            bandwidthDown, bandwidthUp, policyGroupType, policyGroupSubscriptionId,
+            policyGroupFilter
+        ).hashCode()
+    }
 }
