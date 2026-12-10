@@ -15,6 +15,15 @@
             android:gravity="top"
             android:orientation="vertical">
 
+            <ImageView
+                android:layout_width="160dp"
+                android:layout_height="160dp"
+                android:layout_gravity="center"
+                android:contentDescription="@string/brand_logo_description"
+                android:padding="8dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/logo" />
+
             <LinearLayout
                 android:id="@+id/layout_soure_ccode"
                 android:layout_width="match_parent"

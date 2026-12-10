@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">D-TECH VPN</string>
+    <string name="app_name">PREASX24 | D-TECH VPN</string>
+    <string name="brand_home_title">D-TECH VPN</string>
+    <string name="brand_home_subtitle">PREASX24 / SECURE NETWORK</string>
+    <string name="brand_tagline">PREASX24 / D-TECH ECOSYSTEM</string>
+    <string name="brand_logo_description">D-TECH eagle logo</string>
     <string name="app_tile_name">D-TECH</string>
     <string name="app_widget_name">D-TECH Switch</string>
     <string name="app_tile_first_use">First use of this feature, please use the app to add server</string>

@@ -2,23 +2,23 @@
 <resources>
     <color name="colorPing">#00E676</color>
     <color name="colorPingRed">#FF1744</color>
-    <color name="colorConfigType">#007BFF</color>
+    <color name="colorConfigType">#168BFF</color>
 
-    <color name="color_fab_active">#007BFF</color>
+    <color name="color_fab_active">#168BFF</color>
     <color name="color_fab_inactive">#B0B0B0</color>
     <color name="color_secondary">#B0B0B0</color>
-    <color name="divider_color_light">#333333</color>
+    <color name="divider_color_light">#1C2A3D</color>
 
-    <color name="colorPrimary">#000000</color>
-    <color name="colorAccent">#007BFF</color>
+    <color name="colorPrimary">#050914</color>
+    <color name="colorAccent">#168BFF</color>
 
-    <!-- D-TECH Palette -->
-    <color name="colorBlack">#000000</color>
-    <color name="colorElectricBlue">#007BFF</color>
-    <color name="colorDeepPurple">#6200EA</color>
-    <color name="colorCardBackground">#1A1A1A</color>
+    <!-- PREASX24 / D-TECH palette -->
+    <color name="colorBlack">#050914</color>
+    <color name="colorElectricBlue">#168BFF</color>
+    <color name="colorBlueBright">#32C5FF</color>
+    <color name="colorCardBackground">#0C1424</color>
     <color name="colorTextPrimary">#FFFFFF</color>
-    <color name="colorTextSecondary">#B0B0B0</color>
-    <color name="colorGradientStart">#007BFF</color>
-    <color name="colorGradientEnd">#6200EA</color>
+    <color name="colorTextSecondary">#9FB3CC</color>
+    <color name="colorGradientStart">#0757D8</color>
+    <color name="colorGradientEnd">#08B9F4</color>
 </resources>

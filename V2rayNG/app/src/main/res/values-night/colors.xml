@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="color_fab_active">#f97910</color>
-    <color name="color_fab_inactive">#646464</color>
-    <color name="color_secondary">#BDBDBD</color>
-    <color name="divider_color_light">#424242</color>
+    <color name="color_fab_active">#168BFF</color>
+    <color name="color_fab_inactive">#60738C</color>
+    <color name="color_secondary">#9FB3CC</color>
+    <color name="divider_color_light">#1C2A3D</color>
 
-    <color name="colorPrimary">#212121</color>
-    <color name="colorAccent">#FFFFFF</color>
+    <color name="colorPrimary">#050914</color>
+    <color name="colorAccent">#32C5FF</color>
 </resources>

@@ -28,16 +28,44 @@
                 android:paddingTop="16dp"
                 android:elevation="8dp">
 
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="D-TECH VPN"
-                    android:textColor="@color/colorTextPrimary"
-                    android:textSize="24sp"
-                    android:textStyle="bold"
+                <ImageView
+                    android:id="@+id/iv_brand_logo"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:contentDescription="@string/brand_logo_description"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/logo"
                     app:layout_constraintStart_toStartOf="parent"
                     app:layout_constraintTop_toTopOf="parent"
-                    app:layout_constraintBottom_toBottomOf="parent"/>
+                    app:layout_constraintBottom_toBottomOf="parent" />
+
+                <LinearLayout
+                    android:id="@+id/brand_block"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="12dp"
+                    android:orientation="vertical"
+                    app:layout_constraintStart_toEndOf="@id/iv_brand_logo"
+                    app:layout_constraintTop_toTopOf="parent"
+                    app:layout_constraintBottom_toBottomOf="parent">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/brand_home_title"
+                        android:textColor="@color/colorTextPrimary"
+                        android:textSize="21sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:letterSpacing="0.08"
+                        android:text="@string/brand_home_subtitle"
+                        android:textColor="@color/colorBlueBright"
+                        android:textSize="10sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
 
                 <ImageView
                     android:id="@+id/iv_refresh"
@@ -140,7 +168,7 @@
                         android:layout_height="wrap_content"
                         android:text="Add Time (+1h)"
                         android:textColor="#FFFFFF"
-                        android:backgroundTint="@color/colorDeepPurple"
+                        android:backgroundTint="@color/colorElectricBlue"
                         android:layout_gravity="center"
                         android:layout_marginBottom="16dp"/>
 
@@ -183,7 +211,7 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:text="DOWNLOAD"
-                                android:textColor="@color/colorDeepPurple"
+                                android:textColor="@color/colorBlueBright"
                                 android:textSize="12sp"
                                 android:textStyle="bold"/>
                             <TextView
