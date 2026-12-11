@@ -1,9 +1,11 @@
 package com.v2ray.ang.service
 
 import android.content.Context
+import android.os.SystemClock
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import com.v2ray.ang.AppConfig
+import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
 import java.io.File
@@ -37,8 +39,10 @@ class TProxyService(
      * Starts the tun2socks process with the appropriate parameters.
      */
     override fun startTun2Socks() {
-//        Log.i(AppConfig.TAG, "Starting HevSocks5Tunnel via JNI")
-
+        val startTime = SystemClock.elapsedRealtime()
+        if (BuildConfig.DEBUG) {
+            Log.d(AppConfig.DEBUG_TAG, "HevSocks5Tunnel start requested elapsedRealtime=$startTime")
+        }
         val configContent = buildConfig()
         val configFile = File(context.filesDir, "hev-socks5-tunnel.yaml").apply {
             writeText(configContent)
@@ -49,6 +53,9 @@ class TProxyService(
         try {
 //            Log.i(AppConfig.TAG, "TProxyStartService...")
             TProxyStartService(configFile.absolutePath, vpnInterface.fd)
+            if (BuildConfig.DEBUG) {
+                Log.d(AppConfig.DEBUG_TAG, "HevSocks5Tunnel start returned elapsedMs=${SystemClock.elapsedRealtime() - startTime}")
+            }
         } catch (e: Exception) {
             Log.e(AppConfig.TAG, "HevSocks5Tunnel exception: ${e.message}")
         }

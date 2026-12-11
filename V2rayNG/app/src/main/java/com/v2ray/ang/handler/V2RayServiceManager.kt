@@ -10,6 +10,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.v2ray.ang.AppConfig
+import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.dto.EConfigType
 import com.v2ray.ang.dto.ProfileItem
@@ -32,6 +33,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 import libv2ray.CoreCallbackHandler
 import libv2ray.CoreController
 import libv2ray.Libv2ray
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
 import java.lang.ref.SoftReference
 import java.net.Socket
 
@@ -130,6 +134,9 @@ object V2RayServiceManager {
             Intent(context.applicationContext, V2RayProxyOnlyService::class.java)
         }
         return try {
+            if (BuildConfig.DEBUG) {
+                Log.d(AppConfig.DEBUG_TAG, "startForegroundService requested elapsedRealtime=${SystemClock.elapsedRealtime()}")
+            }
             ContextCompat.startForegroundService(context, intent)
             true
         } catch (e: Exception) {
@@ -194,7 +201,14 @@ object V2RayServiceManager {
         currentConfig = config
 
         try {
+            if (BuildConfig.DEBUG) {
+                logSanitizedOutbounds(result.content)
+                Log.d(AppConfig.DEBUG_TAG, "Starting Xray core elapsedRealtime=${SystemClock.elapsedRealtime()}")
+            }
             coreController.startLoop(result.content)
+            if (BuildConfig.DEBUG) {
+                Log.d(AppConfig.DEBUG_TAG, "Xray core start returned isRunning=${coreController.isRunning} elapsedRealtime=${SystemClock.elapsedRealtime()}")
+            }
         } catch (e: Exception) {
             Log.e(AppConfig.TAG, "Failed to start Core loop", e)
             stopCoreLoop()
@@ -248,6 +262,40 @@ object V2RayServiceManager {
                         stopVService(context)
                     }
                     break
+                }
+            }
+        }
+    }
+
+    private fun logSanitizedOutbounds(config: String) {
+        try {
+            val outbounds = JSONObject(config).optJSONArray("outbounds") ?: return
+            redactDiagnosticSecrets(outbounds)
+            Log.d(AppConfig.DEBUG_TAG, "Sanitized Xray outbounds: $outbounds")
+        } catch (e: JSONException) {
+            Log.w(AppConfig.DEBUG_TAG, "Unable to parse generated Xray outbounds for diagnostics", e)
+        }
+    }
+
+    private fun redactDiagnosticSecrets(value: Any?) {
+        when (value) {
+            is JSONObject -> {
+                val keys = value.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    if (key.equals("id", true) || key.equals("uuid", true) ||
+                        key.contains("password", true) || key.contains("secret", true) ||
+                        key.contains("token", true)
+                    ) {
+                        value.put(key, "<redacted>")
+                    } else {
+                        redactDiagnosticSecrets(value.opt(key))
+                    }
+                }
+            }
+            is JSONArray -> {
+                for (index in 0 until value.length()) {
+                    redactDiagnosticSecrets(value.opt(index))
                 }
             }
         }

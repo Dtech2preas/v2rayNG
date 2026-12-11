@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.text.TextUtils
 import android.util.Log
 import com.v2ray.ang.AppConfig
+import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.dto.IPAPIInfo
 import com.v2ray.ang.util.HttpUtil
@@ -49,9 +50,21 @@ object SpeedtestManager {
      * @return The ping time in milliseconds, or -1 if the ping failed.
      */
     fun realPing(config: String): Long {
+        val testUrl = SettingsManager.getDelayTestUrl()
+        val startedAt = SystemClock.elapsedRealtime()
+        if (BuildConfig.DEBUG) {
+            Log.d(AppConfig.DEBUG_TAG, "Real delay test started url=$testUrl elapsedRealtime=$startedAt")
+        }
         return try {
-            Libv2ray.measureOutboundDelay(config, SettingsManager.getDelayTestUrl())
+            val result = Libv2ray.measureOutboundDelay(config, testUrl)
+            if (BuildConfig.DEBUG) {
+                Log.d(AppConfig.DEBUG_TAG, "Real delay test result url=$testUrl resultMs=$result elapsedMs=${SystemClock.elapsedRealtime() - startedAt}")
+            }
+            result
         } catch (e: Exception) {
+            if (BuildConfig.DEBUG) {
+                Log.e(AppConfig.DEBUG_TAG, "Real delay test failed url=$testUrl elapsedMs=${SystemClock.elapsedRealtime() - startedAt} error=${e.javaClass.simpleName}: ${e.message}", e)
+            }
             Log.e(AppConfig.TAG, "Failed to measure outbound delay", e)
             -1L
         }

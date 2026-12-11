@@ -4,6 +4,7 @@ import android.content.Context
 import android.text.TextUtils
 import android.util.Log
 import com.v2ray.ang.AppConfig
+import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.dto.ConfigResult
 import com.v2ray.ang.dto.EConfigType
@@ -171,7 +172,7 @@ object V2rayConfigManager {
         }
 
         val v2rayConfig = initV2rayConfig(context) ?: return result
-        v2rayConfig.log.loglevel = MmkvManager.decodeSettingsString(AppConfig.PREF_LOGLEVEL) ?: "warning"
+        v2rayConfig.log.loglevel = if (BuildConfig.DEBUG) "debug" else MmkvManager.decodeSettingsString(AppConfig.PREF_LOGLEVEL) ?: "warning"
         v2rayConfig.remarks = config.remarks
 
         getInbounds(v2rayConfig)
@@ -257,7 +258,7 @@ object V2rayConfigManager {
         }
 
         val v2rayConfig = initV2rayConfig(context) ?: return null
-        v2rayConfig.log.loglevel = MmkvManager.decodeSettingsString(AppConfig.PREF_LOGLEVEL) ?: "warning"
+        v2rayConfig.log.loglevel = if (BuildConfig.DEBUG) "debug" else MmkvManager.decodeSettingsString(AppConfig.PREF_LOGLEVEL) ?: "warning"
         v2rayConfig.remarks = config.remarks
 
         getInbounds(v2rayConfig)
@@ -333,7 +334,7 @@ object V2rayConfigManager {
             getMoreOutbounds(v2rayConfig, config.subscriptionId)
         }
 
-        v2rayConfig.log.loglevel = MmkvManager.decodeSettingsString(AppConfig.PREF_LOGLEVEL) ?: "warning"
+        v2rayConfig.log.loglevel = if (BuildConfig.DEBUG) "debug" else MmkvManager.decodeSettingsString(AppConfig.PREF_LOGLEVEL) ?: "warning"
         v2rayConfig.inbounds.clear()
         v2rayConfig.routing.rules.clear()
         v2rayConfig.dns = null
@@ -1074,16 +1075,29 @@ object V2rayConfigManager {
      * @return OutboundBean configuration for the profile, or null if not supported
      */
     private fun convertProfile2Outbound(profileItem: ProfileItem): OutboundBean? {
-        return when (profileItem.configType) {
-            EConfigType.VMESS -> VmessFmt.toOutbound(profileItem)
+        val endpoint = if (profileItem.customPayload.isNullOrBlank()) {
+            ProxyPayload.parseEndpoint(profileItem.proxyEndpoint)
+        } else {
+            null
+        }
+        val effectiveProfile = endpoint?.let {
+            profileItem.copy(
+                server = it.host,
+                serverPort = it.port.toString(),
+                wsHeaders = profileItem.wsHeaders.orEmpty()
+            )
+        } ?: profileItem
+
+        return when (effectiveProfile.configType) {
+            EConfigType.VMESS -> VmessFmt.toOutbound(effectiveProfile)
             EConfigType.CUSTOM -> null
-            EConfigType.SHADOWSOCKS -> ShadowsocksFmt.toOutbound(profileItem)
-            EConfigType.SOCKS -> SocksFmt.toOutbound(profileItem)
-            EConfigType.VLESS -> VlessFmt.toOutbound(profileItem)
-            EConfigType.TROJAN -> TrojanFmt.toOutbound(profileItem)
-            EConfigType.WIREGUARD -> WireguardFmt.toOutbound(profileItem)
+            EConfigType.SHADOWSOCKS -> ShadowsocksFmt.toOutbound(effectiveProfile)
+            EConfigType.SOCKS -> SocksFmt.toOutbound(effectiveProfile)
+            EConfigType.VLESS -> VlessFmt.toOutbound(effectiveProfile)
+            EConfigType.TROJAN -> TrojanFmt.toOutbound(effectiveProfile)
+            EConfigType.WIREGUARD -> WireguardFmt.toOutbound(effectiveProfile)
             EConfigType.HYSTERIA2 -> null
-            EConfigType.HTTP -> HttpFmt.toOutbound(profileItem)
+            EConfigType.HTTP -> HttpFmt.toOutbound(effectiveProfile)
             EConfigType.POLICYGROUP -> null
         }
     }
@@ -1201,7 +1215,13 @@ object V2rayConfigManager {
 
             NetworkType.WS.type -> {
                 val wssetting = StreamSettingsBean.WsSettingsBean()
-                wssetting.headers = profileItem.wsHeaders.orEmpty().ifEmpty { mapOf("Host" to host.orEmpty()) }
+                val headers = profileItem.wsHeaders.orEmpty()
+                wssetting.host = headers.entries
+                    .firstOrNull { it.key.equals("Host", true) }
+                    ?.value
+                    ?.takeIf { it.isNotBlank() }
+                    ?: host?.takeIf { it.isNotBlank() }
+                wssetting.headers = headers.filterKeys { !it.equals("Host", true) }
                 sni = host
                 wssetting.path = path ?: "/"
                 streamSettings.wsSettings = wssetting

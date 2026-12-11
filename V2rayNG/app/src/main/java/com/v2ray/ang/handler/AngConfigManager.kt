@@ -25,6 +25,18 @@ import com.v2ray.ang.util.Utils
 import java.net.URI
 
 object AngConfigManager {
+    private val configUriSchemes = listOf(
+        "vless://", "vmess://", "trojan://", "ss://", "hysteria2://", "hy2://",
+        "socks://", "http://", "https://", "wireguard://"
+    )
+
+    internal fun decodeBatchInput(input: String?): String {
+        val trimmed = input?.trim()
+        if (trimmed != null && configUriSchemes.any { trimmed.startsWith(it, ignoreCase = true) }) {
+            return trimmed
+        }
+        return Utils.decode(input)
+    }
 
 
     /**
@@ -165,8 +177,9 @@ object AngConfigManager {
      * @return A pair containing the number of configurations and subscriptions imported.
      */
     fun importBatchConfig(server: String?, subid: String, append: Boolean): Pair<Int, Int> {
-        var count = parseBatchConfig(Utils.decode(server), subid, append)
-        if (count <= 0) {
+        val decodedServer = decodeBatchInput(server)
+        var count = parseBatchConfig(decodedServer, subid, append)
+        if (count <= 0 && decodedServer != server) {
             count = parseBatchConfig(server, subid, append)
         }
         if (count <= 0) {
@@ -174,8 +187,8 @@ object AngConfigManager {
         }
 
         var countSub = parseBatchSubscription(server)
-        if (countSub <= 0) {
-            countSub = parseBatchSubscription(Utils.decode(server))
+        if (countSub <= 0 && decodedServer != server) {
+            countSub = parseBatchSubscription(decodedServer)
         }
         if (countSub > 0) {
             updateConfigViaSubAll()
@@ -477,8 +490,9 @@ object AngConfigManager {
      * @return The number of configurations parsed.
      */
     private fun parseConfigViaSub(server: String?, subid: String, append: Boolean): Int {
-        var count = parseBatchConfig(Utils.decode(server), subid, append)
-        if (count <= 0) {
+        val decodedServer = decodeBatchInput(server)
+        var count = parseBatchConfig(decodedServer, subid, append)
+        if (count <= 0 && decodedServer != server) {
             count = parseBatchConfig(server, subid, append)
         }
         if (count <= 0) {

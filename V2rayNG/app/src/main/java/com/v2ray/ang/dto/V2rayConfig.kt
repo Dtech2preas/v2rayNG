@@ -212,6 +212,7 @@ data class V2rayConfig(
 
             data class WsSettingsBean(
                 var path: String? = null,
+                var host: String? = null,
                 var headers: Map<String, String> = emptyMap(),
                 val maxEarlyData: Int? = null,
                 val useBrowserForwarding: Boolean? = null,

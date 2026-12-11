@@ -1,6 +1,7 @@
 package com.v2ray.ang.util
 
 import com.v2ray.ang.dto.ProfileItem
+import com.v2ray.ang.util.Utils
 import java.net.URI
 
 data class ProxyEndpoint(val host: String, val port: Int)
@@ -62,13 +63,8 @@ object ProxyPayload {
             wsHeaders["Host"] = wsHeaders.remove(canonicalHost).orEmpty()
         }
 
-        val sni = runCatching { URI("http://$hostHeader").host }
-            .getOrNull()
-            ?.removePrefix("[")
-            ?.removeSuffix("]")
-            ?.takeIf { it.isNotBlank() }
-            ?: hostHeader.substringBeforeLast(':').takeIf { it.isNotBlank() }
-            ?: hostHeader
+        val sni = profile.sni?.takeIf { it.isNotBlank() }
+            ?: profile.server?.takeIf { Utils.isDomainName(it) }
         val endpoint = parseEndpoint(profile.proxyEndpoint)
         return profile.copy(
             wsHeaders = profile.wsHeaders.orEmpty(),
@@ -79,6 +75,7 @@ object ProxyPayload {
             host = hostHeader,
             path = parts[1],
             sni = sni,
+            wsHeaders = profile.wsHeaders.orEmpty(),
             customPayload = null,
             proxyEndpoint = null
         ).also {

@@ -2,7 +2,9 @@ package com.v2ray.ang
 
 import com.v2ray.ang.dto.EConfigType
 import com.v2ray.ang.dto.ProfileItem
+import com.v2ray.ang.handler.V2rayConfigManager
 import com.v2ray.ang.handler.decodeServerConfigJson
+import com.v2ray.ang.dto.V2rayConfig.OutboundBean.StreamSettingsBean
 import com.v2ray.ang.util.JsonUtil
 import com.v2ray.ang.util.ProxyPayload
 import org.junit.Assert.assertEquals
@@ -58,6 +60,28 @@ class ProxyPayloadTest {
         assertEquals("origin.example", converted.wsHeaders["Host"])
         assertNull(converted.customPayload)
         assertNull(converted.proxyEndpoint)
+    }
+
+    @Test
+    fun mapsWebSocketHostToTopLevelFieldAndPreservesOriginalSni() {
+        val profile = ProfileItem.create(EConfigType.VLESS).apply {
+            server = "origin.example"
+            serverPort = "443"
+            sni = "origin-sni.example"
+            security = "tls"
+            proxyEndpoint = "203.0.113.8:8443"
+            customPayload = "GET /tunnel HTTP/1.1[crlf]Host: websocket.example[crlf]Upgrade: websocket[crlf]Connection: Upgrade[crlf][crlf]"
+        }
+        val converted = ProxyPayload.toWebSocketProfile(profile)!!
+        val streamSettings = StreamSettingsBean()
+        val sni = V2rayConfigManager.populateTransportSettings(streamSettings, converted)
+        V2rayConfigManager.populateTlsSettings(streamSettings, converted, sni)
+
+        assertEquals("203.0.113.8", converted.server)
+        assertEquals("8443", converted.serverPort)
+        assertEquals("origin-sni.example", streamSettings.tlsSettings?.serverName)
+        assertEquals("websocket.example", streamSettings.wsSettings?.host)
+        assertFalse(streamSettings.wsSettings?.headers?.keys?.any { it.equals("Host", true) } == true)
     }
 
     @Test

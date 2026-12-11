@@ -623,6 +623,7 @@ class MainActivity : BaseActivity() {
         }
 
         val updatedProfile = profile.copy(
+            wsHeaders = profile.wsHeaders.orEmpty(),
             proxyEndpoint = proxyEndpoint,
             customPayload = customPayloadInput.takeIf { it.isNotBlank() }
         )

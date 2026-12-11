@@ -15,6 +15,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.StrictMode
+import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.RequiresApi
 import com.v2ray.ang.AppConfig
@@ -99,9 +100,16 @@ class V2RayVpnService : VpnService(), ServiceControl {
 
     override fun onCreate() {
         super.onCreate()
+        if (BuildConfig.DEBUG) {
+            Log.d(AppConfig.DEBUG_TAG, "VPN service onCreate elapsedRealtime=${SystemClock.elapsedRealtime()}")
+        }
+        NotificationManager.showNotification(null, this)
+        if (BuildConfig.DEBUG) {
+            Log.d(AppConfig.DEBUG_TAG, "VPN startForeground completed elapsedRealtime=${SystemClock.elapsedRealtime()}")
+        }
+        V2RayServiceManager.serviceControl = SoftReference(this)
         val policy = StrictMode.ThreadPolicy.Builder().permitAll().build()
         StrictMode.setThreadPolicy(policy)
-        V2RayServiceManager.serviceControl = SoftReference(this)
     }
 
     override fun onRevoke() {
@@ -120,7 +128,9 @@ class V2RayVpnService : VpnService(), ServiceControl {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        NotificationManager.showNotification(null)
+        if (BuildConfig.DEBUG) {
+            Log.d(AppConfig.DEBUG_TAG, "VPN onStartCommand elapsedRealtime=${SystemClock.elapsedRealtime()}")
+        }
         if (V2RayServiceManager.startCoreLoop()) {
             startService()
         } else {
@@ -341,6 +351,9 @@ class V2RayVpnService : VpnService(), ServiceControl {
         )
 
         tun2SocksService?.startTun2Socks()
+        if (BuildConfig.DEBUG) {
+            Log.d(AppConfig.DEBUG_TAG, "HevSocks5Tunnel start requested elapsedRealtime=${SystemClock.elapsedRealtime()}")
+        }
     }
 
     /**

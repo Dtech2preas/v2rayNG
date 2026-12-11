@@ -1,7 +1,9 @@
 package com.v2ray.ang.service
 
+import android.os.SystemClock
 import android.util.Log
 import com.v2ray.ang.AppConfig
+import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.dto.ProfileItem
 import com.v2ray.ang.util.ProxyEndpoint
 import com.v2ray.ang.util.ProxyPayload
@@ -75,6 +77,8 @@ object CustomPayloadSocksProxy {
     private fun handleConnection(client: Socket, session: Session) {
         var remote: Socket? = null
         var socksReplySent = false
+        var dialTarget: String? = null
+        var dialStartedAt = 0L
         try {
             client.soTimeout = RESPONSE_TIMEOUT_MS
             val input = DataInputStream(client.getInputStream())
@@ -117,6 +121,8 @@ object CustomPayloadSocksProxy {
             val upstream = Socket()
             remote = upstream
             session.sockets.add(upstream)
+            dialTarget = formatHostPort(connectAddress, connectPort)
+            dialStartedAt = SystemClock.elapsedRealtime()
             if (!session.protectSocket(upstream)) {
                 throw IOException("Unable to protect custom payload upstream socket")
             }
@@ -125,21 +131,34 @@ object CustomPayloadSocksProxy {
                 CONNECT_TIMEOUT_MS
             )
             upstream.soTimeout = RESPONSE_TIMEOUT_MS
+            if (BuildConfig.DEBUG) {
+                Log.d(
+                    AppConfig.DEBUG_TAG,
+                    "Dial connected target=${formatHostPort(upstream.inetAddress.hostAddress.orEmpty(), connectPort)} elapsedMs=${SystemClock.elapsedRealtime() - dialStartedAt}"
+                )
+            }
             val expandedPayload = ProxyPayload.expand(
                 session.payload,
                 targetHost,
                 targetPort
             )
+            if (BuildConfig.DEBUG) {
+                Log.d(AppConfig.DEBUG_TAG, "Expanded payload preview:\r\n${sanitizePayloadForLog(expandedPayload)}")
+            }
             upstream.getOutputStream().apply {
                 write(expandedPayload.toByteArray(StandardCharsets.ISO_8859_1))
                 flush()
             }
 
             val responseHeader = readResponseHeader(upstream)
+            val statusLine = responseHeader.lineSequence().firstOrNull().orEmpty()
+            if (BuildConfig.DEBUG) {
+                Log.d(AppConfig.DEBUG_TAG, "Upstream HTTP status line: $statusLine")
+            }
             if (!isSuccessfulUpgradeOrConnect(responseHeader)) {
                 sendSocksReply(output, 1)
                 socksReplySent = true
-                throw IOException("Custom payload received a non-success HTTP response")
+                throw IOException("Custom payload received a non-success HTTP response: $statusLine")
             }
 
             upstream.soTimeout = 0
@@ -148,6 +167,13 @@ object CustomPayloadSocksProxy {
             socksReplySent = true
             relay(client, upstream, session)
         } catch (e: IOException) {
+            if (BuildConfig.DEBUG && dialStartedAt > 0L) {
+                Log.w(
+                    AppConfig.DEBUG_TAG,
+                    "Dial/HTTP exchange target=${dialTarget ?: "unknown"} elapsedMs=${SystemClock.elapsedRealtime() - dialStartedAt} error=${e.javaClass.simpleName}: ${e.message}",
+                    e
+                )
+            }
             Log.w(AppConfig.TAG, "Custom payload proxy connection failed", e)
             if (!socksReplySent) {
                 runCatching { sendSocksReply(client.getOutputStream(), 1) }
@@ -256,6 +282,24 @@ object CustomPayloadSocksProxy {
         } finally {
             runCatching { client.close() }
             runCatching { remote.close() }
+        }
+    }
+
+    private fun formatHostPort(host: String, port: Int): String {
+        val formattedHost = if (host.contains(':') && !host.startsWith("[")) "[$host]" else host
+        return "$formattedHost:$port"
+    }
+
+    private fun sanitizePayloadForLog(payload: String): String {
+        val sensitiveHeaders = Regex("(?i)^(authorization|proxy-authorization|cookie|set-cookie|.*(token|secret|password|api[-_]?key).*)$")
+        return payload.replace("\r\n", "\n").replace('\r', '\n').lines().joinToString("\\r\\n") { line ->
+            val separator = line.indexOf(':')
+            val headerName = if (separator > 0) line.substring(0, separator).trim() else ""
+            if (sensitiveHeaders.matches(headerName)) {
+                "${line.substring(0, separator + 1)} <redacted>"
+            } else {
+                line
+            }
         }
     }
 
