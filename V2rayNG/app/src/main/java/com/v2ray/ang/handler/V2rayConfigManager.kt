@@ -1201,7 +1201,7 @@ object V2rayConfigManager {
 
             NetworkType.WS.type -> {
                 val wssetting = StreamSettingsBean.WsSettingsBean()
-                wssetting.headers = profileItem.wsHeaders.ifEmpty { mapOf("Host" to host.orEmpty()) }
+                wssetting.headers = profileItem.wsHeaders.orEmpty().ifEmpty { mapOf("Host" to host.orEmpty()) }
                 sni = host
                 wssetting.path = path ?: "/"
                 streamSettings.wsSettings = wssetting
