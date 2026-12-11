@@ -32,6 +32,7 @@ class V2RayProxyOnlyService : Service(), ServiceControl {
         NotificationManager.showNotification(null)
         if (!V2RayServiceManager.startCoreLoop()) {
             stopSelf(startId)
+            return START_NOT_STICKY
         }
         return START_STICKY
     }

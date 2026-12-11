@@ -125,6 +125,7 @@ class V2RayVpnService : VpnService(), ServiceControl {
             startService()
         } else {
             stopSelf(startId)
+            return START_NOT_STICKY
         }
         return START_STICKY
         //return super.onStartCommand(intent, flags, startId)
