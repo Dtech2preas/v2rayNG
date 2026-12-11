@@ -2,6 +2,7 @@ package com.v2ray.ang
 
 import com.v2ray.ang.dto.EConfigType
 import com.v2ray.ang.dto.ProfileItem
+import com.v2ray.ang.util.JsonUtil
 import com.v2ray.ang.util.ProxyPayload
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -56,5 +57,18 @@ class ProxyPayloadTest {
     @Test(expected = IllegalArgumentException::class)
     fun rejectsInvalidProxyPort() {
         ProxyPayload.parseEndpoint("proxy.example:70000")
+    }
+
+    @Test
+    fun savesCustomPayloadAndProxyEndpointInProfileJson() {
+        val profile = ProfileItem.create(EConfigType.VLESS).apply {
+            proxyEndpoint = "proxy.example:8443"
+            customPayload = "GET /tunnel HTTP/1.1[crlf]Host: [host][crlf]Upgrade: websocket[crlf][crlf]"
+        }
+
+        val restored = JsonUtil.fromJson(JsonUtil.toJson(profile), ProfileItem::class.java)
+
+        assertEquals(profile.proxyEndpoint, restored?.proxyEndpoint)
+        assertEquals(profile.customPayload, restored?.customPayload)
     }
 }

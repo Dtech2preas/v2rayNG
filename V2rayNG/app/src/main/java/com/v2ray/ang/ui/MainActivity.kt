@@ -136,6 +136,10 @@ class MainActivity : BaseActivity() {
             showAdvancedConnectionSettingsDialog()
         }
 
+        binding.btnOpenLogs.setOnClickListener {
+            startActivity(Intent(this, LogcatActivity::class.java))
+        }
+
         // Import Button logic
         binding.btnImportConfig.setOnClickListener {
              showImportConfigDialog()
@@ -494,6 +498,18 @@ class MainActivity : BaseActivity() {
             EConfigType.WIREGUARD
         )
         binding.btnAdvancedConnectionSettings.isVisible = supportsPayload
+        binding.tvAdvancedConnectionSettingsSummary.isVisible = supportsPayload
+        if (!supportsPayload || profile == null) return
+
+        val savedProxyEndpoint = profile.proxyEndpoint?.takeIf { it.isNotBlank() }
+            ?: getString(R.string.home_payload_proxy_not_set)
+        val savedCustomPayload = profile.customPayload?.takeIf { it.isNotBlank() }
+            ?: getString(R.string.home_payload_proxy_not_set)
+        binding.tvAdvancedConnectionSettingsSummary.text = getString(
+            R.string.home_payload_proxy_saved_summary,
+            savedProxyEndpoint,
+            savedCustomPayload
+        )
     }
 
     private fun showAdvancedConnectionSettingsDialog() {
@@ -591,7 +607,17 @@ class MainActivity : BaseActivity() {
             return false
         }
 
-        MmkvManager.encodeServerConfig(guid, profile)
+        val savedGuid = MmkvManager.encodeServerConfig(guid, profile)
+        val savedProfile = MmkvManager.decodeServerConfig(savedGuid)
+        if (savedProfile == null ||
+            savedProfile.proxyEndpoint != proxyEndpoint ||
+            savedProfile.customPayload != profile.customPayload
+        ) {
+            toastError(getString(R.string.home_payload_proxy_save_failed))
+            return false
+        }
+
+        refreshAdvancedConnectionSettings()
         toastSuccess(R.string.toast_success)
         return true
     }

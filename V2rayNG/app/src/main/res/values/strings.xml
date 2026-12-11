@@ -23,6 +23,10 @@
     <string name="home_payload_proxy_settings">Payload &amp; proxy settings</string>
     <string name="home_payload_proxy_save">Save connection settings</string>
     <string name="home_payload_proxy_apply_hint">Saved to the selected profile; changes apply on your next connection.</string>
+    <string name="home_payload_proxy_not_set">Not set</string>
+    <string name="home_payload_proxy_saved_summary">Saved for selected profile:\nProxy endpoint: %1$s\nCustom payload:\n%2$s</string>
+    <string name="home_payload_proxy_save_failed">Could not verify the saved connection settings. Please try again.</string>
+    <string name="home_action_view_logs">View logs</string>
     <string name="home_section_servers">Your servers</string>
     <string name="home_server_hint">Tap a server to select</string>
     <string name="connection_status_connected">Connected</string>
