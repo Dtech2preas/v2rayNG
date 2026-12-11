@@ -70,18 +70,18 @@ class MainRecyclerAdapter(val activity: MainActivity) : RecyclerView.Adapter<Mai
 
             // Click listener - Select
             holder.itemMainBinding.infoContainer.setOnClickListener {
-                setSelectServer(guid)
+                selectServer(guid)
             }
 
-            // Long Click listener - Edit Name
+            // Long Click listener - Edit server settings
             holder.itemMainBinding.infoContainer.setOnLongClickListener {
-                showEditNameDialog(guid, profile, position)
+                showEditConfigDialog(guid, profile, position)
                 true
             }
         }
     }
 
-    private fun showEditNameDialog(guid: String, profile: ProfileItem, position: Int) {
+    private fun showEditConfigDialog(guid: String, profile: ProfileItem, position: Int) {
         val etParams = android.widget.LinearLayout.LayoutParams(
             android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
             android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
@@ -90,22 +90,48 @@ class MainRecyclerAdapter(val activity: MainActivity) : RecyclerView.Adapter<Mai
         val etName = EditText(mActivity)
         etName.layoutParams = etParams
         etName.setText(profile.remarks)
-        etName.hint = "Config Name"
+        etName.hint = mActivity.getString(R.string.server_lab_remarks)
 
         val container = android.widget.LinearLayout(mActivity)
         container.orientation = android.widget.LinearLayout.VERTICAL
         container.addView(etName)
 
+        val hasHostOrSni = !profile.host.isNullOrBlank() || !profile.sni.isNullOrBlank()
+        val etHost = if (hasHostOrSni) {
+            container.addView(android.widget.TextView(mActivity).apply {
+                text = mActivity.getString(R.string.server_lab_request_host)
+            })
+            EditText(mActivity).apply {
+                layoutParams = etParams
+                hint = mActivity.getString(R.string.server_lab_request_host)
+                setText(profile.host.orEmpty())
+            }.also { container.addView(it) }
+        } else {
+            null
+        }
+        val etSni = if (hasHostOrSni) {
+            container.addView(android.widget.TextView(mActivity).apply {
+                text = mActivity.getString(R.string.server_lab_sni)
+            })
+            EditText(mActivity).apply {
+                layoutParams = etParams
+                hint = mActivity.getString(R.string.server_lab_sni)
+                setText(profile.sni.orEmpty())
+            }.also { container.addView(it) }
+        } else {
+            null
+        }
+
         AlertDialog.Builder(mActivity)
-            .setTitle("Edit Config Name")
+            .setTitle(R.string.home_edit_server_config)
             .setView(container)
             .setPositiveButton("Save") { _, _ ->
                 val newName = etName.text.toString()
-                if (newName.isNotEmpty()) {
-                    profile.remarks = newName
-                    MmkvManager.encodeServerConfig(guid, profile)
-                    notifyItemChanged(position)
-                }
+                if (newName.isNotEmpty()) profile.remarks = newName
+                etHost?.let { profile.host = it.text.toString().trim().takeIf(String::isNotEmpty) }
+                etSni?.let { profile.sni = it.text.toString().trim().takeIf(String::isNotEmpty) }
+                MmkvManager.encodeServerConfig(guid, profile)
+                notifyItemChanged(position)
             }
             .setNegativeButton("Cancel", null)
             .setNeutralButton("Delete") { _, _ ->
@@ -145,7 +171,7 @@ class MainRecyclerAdapter(val activity: MainActivity) : RecyclerView.Adapter<Mai
      * Updates UI and restarts service if needed
      * @param guid The server unique identifier to select
      */
-    private fun setSelectServer(guid: String) {
+    fun selectServer(guid: String) {
         val selected = MmkvManager.getSelectServer()
         if (guid != selected) {
             MmkvManager.setSelectServer(guid)

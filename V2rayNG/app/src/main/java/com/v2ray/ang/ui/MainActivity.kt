@@ -132,6 +132,10 @@ class MainActivity : BaseActivity() {
             handleConnectClick()
         }
 
+        binding.btnSelectServer.setOnClickListener {
+            showServerSelectionDialog()
+        }
+
         binding.btnAdvancedConnectionSettings.setOnClickListener {
             showAdvancedConnectionSettingsDialog()
         }
@@ -512,6 +516,26 @@ class MainActivity : BaseActivity() {
         )
     }
 
+    private fun showServerSelectionDialog() {
+        val servers = mainViewModel.serversCache
+        if (servers.isEmpty()) {
+            toast(R.string.connection_error_no_profile)
+            return
+        }
+
+        val labels = servers.map { server ->
+            server.profile.remarks.takeIf { it.isNotBlank() }
+                ?: server.profile.getServerAddressAndPort()
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.home_select_server)
+            .setItems(labels.toTypedArray()) { _, which ->
+                adapter.selectServer(servers[which].guid)
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
     private fun showAdvancedConnectionSettingsDialog() {
         val guid = MmkvManager.getSelectServer()
         if (guid.isNullOrBlank()) {
@@ -598,21 +622,29 @@ class MainActivity : BaseActivity() {
             return false
         }
 
-        profile.proxyEndpoint = proxyEndpoint
-        profile.customPayload = customPayloadInput.takeIf { it.isNotBlank() }
+        val updatedProfile = profile.copy(
+            proxyEndpoint = proxyEndpoint,
+            customPayload = customPayloadInput.takeIf { it.isNotBlank() }
+        )
         try {
-            ProxyPayload.toWebSocketProfile(profile)
+            ProxyPayload.toWebSocketProfile(updatedProfile)
         } catch (_: IllegalArgumentException) {
             toast(R.string.server_lab_custom_payload_invalid)
             return false
         }
 
-        val savedGuid = MmkvManager.encodeServerConfig(guid, profile)
-        val savedProfile = MmkvManager.decodeServerConfig(savedGuid)
-        if (savedProfile == null ||
-            savedProfile.proxyEndpoint != proxyEndpoint ||
-            savedProfile.customPayload != profile.customPayload
-        ) {
+        try {
+            val savedGuid = MmkvManager.encodeServerConfig(guid, updatedProfile)
+            val savedProfile = MmkvManager.decodeServerConfig(savedGuid)
+            if (savedProfile == null ||
+                savedProfile.proxyEndpoint != proxyEndpoint ||
+                savedProfile.customPayload != updatedProfile.customPayload
+            ) {
+                toastError(getString(R.string.home_payload_proxy_save_failed))
+                return false
+            }
+        } catch (e: Exception) {
+            Log.e(AppConfig.TAG, "Failed to save payload and proxy settings", e)
             toastError(getString(R.string.home_payload_proxy_save_failed))
             return false
         }

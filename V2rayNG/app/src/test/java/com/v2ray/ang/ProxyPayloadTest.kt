@@ -22,6 +22,21 @@ class ProxyPayloadTest {
     }
 
     @Test
+    fun acceptsTheExampleWebSocketPayload() {
+        val profile = ProfileItem.create(EConfigType.VLESS).apply {
+            server = "origin.example"
+            serverPort = "443"
+            sni = "origin.example"
+            customPayload = "GET / HTTP/1.1[crlf]Host: [host][crlf]Connection: Upgrade[crlf]User-Agent: [ua][crlf]Upgrade: websocket[crlf][crlf]"
+        }
+
+        val converted = ProxyPayload.toWebSocketProfile(profile)!!
+
+        assertEquals("/", converted.path)
+        assertEquals("origin.example", converted.host)
+    }
+
+    @Test
     fun convertsWebSocketPayloadToProfileSettings() {
         val profile = ProfileItem.create(EConfigType.VLESS).apply {
             server = "origin.example"
