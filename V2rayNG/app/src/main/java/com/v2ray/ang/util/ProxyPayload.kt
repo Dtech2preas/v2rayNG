@@ -71,6 +71,7 @@ object ProxyPayload {
             ?: hostHeader
         val endpoint = parseEndpoint(profile.proxyEndpoint)
         return profile.copy(
+            wsHeaders = profile.wsHeaders.orEmpty(),
             server = endpoint?.host ?: profile.server,
             serverPort = endpoint?.port?.toString() ?: profile.serverPort,
             network = "ws",

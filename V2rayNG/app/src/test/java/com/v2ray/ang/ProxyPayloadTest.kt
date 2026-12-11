@@ -45,6 +45,21 @@ class ProxyPayloadTest {
     }
 
     @Test
+    fun convertsWebSocketPayloadAfterJsonDeserialization() {
+        val profile = ProfileItem.create(EConfigType.VLESS).apply {
+            server = "origin.example"
+            serverPort = "443"
+            customPayload = "GET / HTTP/1.1[crlf]Host: [host][crlf]Connection: Upgrade[crlf]User-Agent: [ua][crlf]Upgrade: websocket[crlf][crlf]"
+        }
+        val restored = JsonUtil.fromJson(JsonUtil.toJson(profile), ProfileItem::class.java)!!
+
+        val converted = ProxyPayload.toWebSocketProfile(restored)!!
+
+        assertEquals("origin.example", converted.wsHeaders["Host"])
+        assertEquals("[ua]", converted.wsHeaders["User-Agent"])
+    }
+
+    @Test
     fun distinguishesRawPayloadFromWebSocketPayload() {
         val profile = ProfileItem.create(EConfigType.VLESS).apply {
             customPayload = "CONNECT [host_port] HTTP/1.1[crlf][crlf]"
