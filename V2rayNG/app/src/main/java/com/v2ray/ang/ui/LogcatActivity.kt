@@ -42,6 +42,7 @@ class LogcatActivity : BaseActivity(), SwipeRefreshLayout.OnRefreshListener {
         binding.refreshLayout.setOnRefreshListener(this)
 
         logsets.add(getString(R.string.pull_down_to_refresh))
+        getLogcat()
     }
 
     private fun getLogcat() {
