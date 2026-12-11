@@ -39,6 +39,44 @@ class ProxyPayloadTest {
     }
 
     @Test
+    fun preservesProfilePathAndResolvesGenericWebSocketTemplate() {
+        val profile = ProfileItem.create(EConfigType.VLESS).apply {
+            server = "server.example"
+            serverPort = "443"
+            host = "original-ws.example"
+            sni = "tls-sni.example"
+            path = "/hxljciz2"
+            customPayload = "GET / HTTP/1.1[crlf]Host: [host][crlf]Connection: Upgrade[crlf]User-Agent: [ua][crlf]Upgrade: websocket[crlf][crlf]"
+        }
+
+        val converted = ProxyPayload.toWebSocketProfile(profile)!!
+
+        assertEquals("/hxljciz2", converted.path)
+        assertEquals("original-ws.example", converted.host)
+        assertEquals("original-ws.example", converted.wsHeaders["Host"])
+        assertEquals("Mozilla/5.0", converted.wsHeaders["User-Agent"]?.substringBefore(' '))
+        assertFalse(converted.wsHeaders.keys.any { it.equals("Connection", true) })
+        assertFalse(converted.wsHeaders.keys.any { it.equals("Upgrade", true) })
+    }
+
+    @Test
+    fun resolvesHostPlaceholderFromSniThenServerWhenProfileHostIsBlank() {
+        fun convert(host: String?, sni: String?, server: String): ProfileItem {
+            val profile = ProfileItem.create(EConfigType.VLESS).apply {
+                this.host = host
+                this.sni = sni
+                this.server = server
+                serverPort = "443"
+                customPayload = "GET / HTTP/1.1[crlf]Host: [host][crlf]Upgrade: websocket[crlf][crlf]"
+            }
+            return ProxyPayload.toWebSocketProfile(profile)!!
+        }
+
+        assertEquals("sni.example", convert(null, "sni.example", "server.example").host)
+        assertEquals("server.example", convert(null, null, "server.example").host)
+    }
+
+    @Test
     fun convertsWebSocketPayloadToProfileSettings() {
         val profile = ProfileItem.create(EConfigType.VLESS).apply {
             server = "origin.example"

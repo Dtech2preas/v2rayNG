@@ -1,12 +1,12 @@
 package com.v2ray.ang.util
 
 import com.v2ray.ang.dto.ProfileItem
-import com.v2ray.ang.util.Utils
 import java.net.URI
 
 data class ProxyEndpoint(val host: String, val port: Int)
 
 object ProxyPayload {
+    private const val DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     private val websocketUpgrade = Regex("(?im)^Upgrade\\s*:\\s*websocket\\s*$")
 
     fun isWebSocketPayload(profile: ProfileItem): Boolean {
@@ -19,8 +19,8 @@ object ProxyPayload {
         val normalized = normalizedLines(payload)
         if (normalized.lineSequence().none { websocketUpgrade.matches(it) }) return null
 
-        val targetHost = profile.sni?.takeIf { it.isNotBlank() }
-            ?: profile.host?.substringBefore(',')?.takeIf { it.isNotBlank() }
+        val targetHost = profile.host?.substringBefore(',')?.takeIf { it.isNotBlank() }
+            ?: profile.sni?.takeIf { it.isNotBlank() }
             ?: profile.server.orEmpty()
         val targetPort = profile.serverPort.orEmpty()
         val request = expand(payload, targetHost, targetPort, "GET")
@@ -65,6 +65,7 @@ object ProxyPayload {
 
         val sni = profile.sni?.takeIf { it.isNotBlank() }
             ?: profile.server?.takeIf { Utils.isDomainName(it) }
+        val preservedPath = profile.path?.takeIf { it.isNotBlank() && it != "/" }
         val endpoint = parseEndpoint(profile.proxyEndpoint)
         return profile.copy(
             wsHeaders = profile.wsHeaders.orEmpty(),
@@ -73,7 +74,7 @@ object ProxyPayload {
             network = "ws",
             headerType = null,
             host = hostHeader,
-            path = parts[1],
+            path = if (parts[1] == "/") preservedPath ?: parts[1] else parts[1],
             sni = sni,
             customPayload = null,
             proxyEndpoint = null
@@ -91,6 +92,7 @@ object ProxyPayload {
             .replace("[host_port]", hostPort)
             .replace("[host]", host)
             .replace("[port]", port)
+            .replace("[ua]", DEFAULT_USER_AGENT)
             .replace("[method]", method)
             .replace("[protocol]", "HTTP/1.1")
     }
