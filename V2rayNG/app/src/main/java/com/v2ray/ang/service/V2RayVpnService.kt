@@ -120,8 +120,12 @@ class V2RayVpnService : VpnService(), ServiceControl {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        NotificationManager.showNotification(null)
         if (V2RayServiceManager.startCoreLoop()) {
             startService()
+        } else {
+            stopSelf(startId)
+            return START_NOT_STICKY
         }
         return START_STICKY
         //return super.onStartCommand(intent, flags, startId)

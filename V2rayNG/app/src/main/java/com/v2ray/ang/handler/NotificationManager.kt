@@ -127,7 +127,10 @@ object NotificationManager {
 
         mBuilder = NotificationCompat.Builder(service, channelId)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(currentConfig?.remarks)
+            .setContentTitle(
+                currentConfig?.remarks?.takeIf { it.isNotBlank() }
+                    ?: service.getString(R.string.app_name)
+            )
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setOngoing(true)
             .setShowWhen(false)
