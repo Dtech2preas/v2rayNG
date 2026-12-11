@@ -2,6 +2,7 @@ package com.v2ray.ang
 
 import com.v2ray.ang.dto.EConfigType
 import com.v2ray.ang.dto.ProfileItem
+import com.v2ray.ang.handler.decodeServerConfigJson
 import com.v2ray.ang.util.JsonUtil
 import com.v2ray.ang.util.ProxyPayload
 import org.junit.Assert.assertEquals
@@ -18,6 +19,21 @@ class ProxyPayloadTest {
             "CONNECT origin.example:8443 HTTP/1.1\r\nHost: origin.example\r\n\r\n",
             ProxyPayload.expand(payload, "origin.example", "8443")
         )
+    }
+
+    @Test
+    fun acceptsTheExampleWebSocketPayload() {
+        val profile = ProfileItem.create(EConfigType.VLESS).apply {
+            server = "origin.example"
+            serverPort = "443"
+            sni = "origin.example"
+            customPayload = "GET / HTTP/1.1[crlf]Host: [host][crlf]Connection: Upgrade[crlf]User-Agent: [ua][crlf]Upgrade: websocket[crlf][crlf]"
+        }
+
+        val converted = ProxyPayload.toWebSocketProfile(profile)!!
+
+        assertEquals("/", converted.path)
+        assertEquals("origin.example", converted.host)
     }
 
     @Test
@@ -45,18 +61,28 @@ class ProxyPayloadTest {
     }
 
     @Test
-    fun acceptsTheExampleWebSocketPayload() {
+    fun normalizesTransientHeadersBeforeCopyingDeserializedProfile() {
+        val profile = ProfileItem.create(EConfigType.VLESS).apply {
+            customPayload = "GET / HTTP/1.1[crlf]Host: [host][crlf]Connection: Upgrade[crlf]User-Agent: [ua][crlf]Upgrade: websocket[crlf][crlf]"
+        }
+        val restored = decodeServerConfigJson(JsonUtil.toJson(profile))!!
+
+        assertEquals(emptyMap<String, String>(), restored.copy().wsHeaders)
+    }
+
+    @Test
+    fun convertsWebSocketPayloadAfterJsonDeserialization() {
         val profile = ProfileItem.create(EConfigType.VLESS).apply {
             server = "origin.example"
             serverPort = "443"
-            sni = "origin.example"
             customPayload = "GET / HTTP/1.1[crlf]Host: [host][crlf]Connection: Upgrade[crlf]User-Agent: [ua][crlf]Upgrade: websocket[crlf][crlf]"
         }
+        val restored = JsonUtil.fromJson(JsonUtil.toJson(profile), ProfileItem::class.java)!!
 
-        val converted = ProxyPayload.toWebSocketProfile(profile)!!
+        val converted = ProxyPayload.toWebSocketProfile(restored)!!
 
-        assertEquals("/", converted.path)
-        assertEquals("origin.example", converted.host)
+        assertEquals("origin.example", converted.wsHeaders["Host"])
+        assertEquals("[ua]", converted.wsHeaders["User-Agent"])
     }
 
     @Test
