@@ -10,7 +10,9 @@ import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.text.InputType
 import android.util.Log
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.animation.AlphaAnimation
@@ -35,6 +37,7 @@ import com.v2ray.ang.AppConfig.VPN
 import com.v2ray.ang.R
 import com.v2ray.ang.databinding.ActivityMainBinding
 import com.v2ray.ang.dto.EConfigType
+import com.v2ray.ang.dto.ProfileItem
 import com.v2ray.ang.extension.toast
 import com.v2ray.ang.extension.toastError
 import com.v2ray.ang.extension.toastSuccess
@@ -42,6 +45,7 @@ import com.v2ray.ang.handler.AngConfigManager
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.NotificationManager
 import com.v2ray.ang.handler.V2RayServiceManager
+import com.v2ray.ang.util.ProxyPayload
 import com.v2ray.ang.util.TrafficRate
 import com.v2ray.ang.util.Utils
 import com.v2ray.ang.viewmodel.MainViewModel
@@ -126,6 +130,10 @@ class MainActivity : BaseActivity() {
         // Connect Button logic (Using new container)
         binding.btnConnectContainer.setOnClickListener {
             handleConnectClick()
+        }
+
+        binding.btnAdvancedConnectionSettings.setOnClickListener {
+            showAdvancedConnectionSettingsDialog()
         }
 
         // Import Button logic
@@ -474,6 +482,118 @@ class MainActivity : BaseActivity() {
             ?.takeIf { it.isNotBlank() }
             ?: getString(R.string.connection_no_profile)
         binding.tvActiveProfile.text = getString(R.string.connection_active_profile, selected)
+        refreshAdvancedConnectionSettings()
+    }
+
+    private fun refreshAdvancedConnectionSettings() {
+        val profile = selectedProfile()
+        val supportsPayload = profile != null && profile.configType !in setOf(
+            EConfigType.CUSTOM,
+            EConfigType.POLICYGROUP,
+            EConfigType.HYSTERIA2,
+            EConfigType.WIREGUARD
+        )
+        binding.btnAdvancedConnectionSettings.isVisible = supportsPayload
+    }
+
+    private fun showAdvancedConnectionSettingsDialog() {
+        val guid = MmkvManager.getSelectServer()
+        if (guid.isNullOrBlank()) {
+            toast(R.string.connection_error_no_profile)
+            return
+        }
+        val profile = MmkvManager.decodeServerConfig(guid)
+        if (profile == null || profile.configType in setOf(
+                EConfigType.CUSTOM,
+                EConfigType.POLICYGROUP,
+                EConfigType.HYSTERIA2,
+                EConfigType.WIREGUARD
+            )
+        ) {
+            toast(R.string.connection_error_invalid_profile)
+            return
+        }
+
+        val container = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            val padding = (16 * resources.displayMetrics.density).toInt()
+            setPadding(padding, padding, padding, padding)
+        }
+        val proxyEndpoint = EditText(this).apply {
+            hint = getString(R.string.server_lab_proxy_endpoint_hint)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setText(profile.proxyEndpoint.orEmpty())
+        }
+        val customPayload = EditText(this).apply {
+            hint = getString(R.string.server_lab_custom_payload_hint)
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            gravity = Gravity.TOP
+            minLines = 4
+            maxLines = 12
+            setText(profile.customPayload.orEmpty())
+        }
+        container.addView(android.widget.TextView(this).apply {
+            setText(R.string.server_lab_proxy_endpoint)
+        })
+        container.addView(proxyEndpoint)
+        container.addView(android.widget.TextView(this).apply {
+            setText(R.string.server_lab_custom_payload)
+        })
+        container.addView(customPayload)
+        container.addView(android.widget.TextView(this).apply {
+            setText(R.string.home_payload_proxy_apply_hint)
+        })
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.home_payload_proxy_settings)
+            .setView(container)
+            .setPositiveButton(R.string.home_payload_proxy_save, null)
+            .setNegativeButton(android.R.string.cancel, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if (saveAdvancedConnectionSettings(
+                        guid,
+                        profile,
+                        proxyEndpoint.text.toString(),
+                        customPayload.text.toString()
+                    )
+                ) {
+                    dialog.dismiss()
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun saveAdvancedConnectionSettings(
+        guid: String,
+        profile: ProfileItem,
+        proxyEndpointInput: String,
+        customPayloadInput: String
+    ): Boolean {
+        val proxyEndpoint = proxyEndpointInput.trim().takeIf { it.isNotEmpty() }
+        try {
+            ProxyPayload.parseEndpoint(proxyEndpoint)
+        } catch (_: IllegalArgumentException) {
+            toast(R.string.server_lab_proxy_endpoint_invalid)
+            return false
+        }
+
+        profile.proxyEndpoint = proxyEndpoint
+        profile.customPayload = customPayloadInput.takeIf { it.isNotBlank() }
+        try {
+            ProxyPayload.toWebSocketProfile(profile)
+        } catch (_: IllegalArgumentException) {
+            toast(R.string.server_lab_custom_payload_invalid)
+            return false
+        }
+
+        MmkvManager.encodeServerConfig(guid, profile)
+        toastSuccess(R.string.toast_success)
+        return true
     }
 
     private fun stopTrafficMonitor() {

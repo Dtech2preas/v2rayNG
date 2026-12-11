@@ -20,6 +20,9 @@
     <string name="home_action_import">Import</string>
     <string name="home_action_scan">Scanner</string>
     <string name="home_action_ping">Ping test</string>
+    <string name="home_payload_proxy_settings">Payload &amp; proxy settings</string>
+    <string name="home_payload_proxy_save">Save connection settings</string>
+    <string name="home_payload_proxy_apply_hint">Saved to the selected profile; changes apply on your next connection.</string>
     <string name="home_section_servers">Your servers</string>
     <string name="home_server_hint">Tap a server to select</string>
     <string name="connection_status_connected">Connected</string>
