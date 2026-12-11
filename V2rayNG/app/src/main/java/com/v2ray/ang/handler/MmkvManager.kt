@@ -13,6 +13,11 @@ import com.v2ray.ang.util.JsonUtil
 import com.v2ray.ang.util.Utils
 import kotlin.collections.mutableListOf
 
+internal fun decodeServerConfigJson(json: String): ProfileItem? =
+    JsonUtil.fromJson(json, ProfileItem::class.java)?.apply {
+        wsHeaders = wsHeaders.orEmpty()
+    }
+
 object MmkvManager {
 
     //region private
@@ -99,7 +104,7 @@ object MmkvManager {
         if (json.isNullOrBlank()) {
             return null
         }
-        return JsonUtil.fromJson(json, ProfileItem::class.java)
+        return decodeServerConfigJson(json)
     }
 
 //    fun decodeProfileConfig(guid: String): ProfileLiteItem? {

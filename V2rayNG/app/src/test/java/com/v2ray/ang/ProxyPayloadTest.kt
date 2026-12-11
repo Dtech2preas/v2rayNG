@@ -2,6 +2,7 @@ package com.v2ray.ang
 
 import com.v2ray.ang.dto.EConfigType
 import com.v2ray.ang.dto.ProfileItem
+import com.v2ray.ang.handler.decodeServerConfigJson
 import com.v2ray.ang.util.JsonUtil
 import com.v2ray.ang.util.ProxyPayload
 import org.junit.Assert.assertEquals
@@ -42,6 +43,16 @@ class ProxyPayloadTest {
         assertEquals("origin.example", converted.wsHeaders["Host"])
         assertNull(converted.customPayload)
         assertNull(converted.proxyEndpoint)
+    }
+
+    @Test
+    fun normalizesTransientHeadersBeforeCopyingDeserializedProfile() {
+        val profile = ProfileItem.create(EConfigType.VLESS).apply {
+            customPayload = "GET / HTTP/1.1[crlf]Host: [host][crlf]Connection: Upgrade[crlf]User-Agent: [ua][crlf]Upgrade: websocket[crlf][crlf]"
+        }
+        val restored = decodeServerConfigJson(JsonUtil.toJson(profile))!!
+
+        assertEquals(emptyMap<String, String>(), restored.copy().wsHeaders)
     }
 
     @Test
