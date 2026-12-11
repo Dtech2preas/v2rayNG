@@ -75,7 +75,6 @@ object ProxyPayload {
             host = hostHeader,
             path = parts[1],
             sni = sni,
-            wsHeaders = profile.wsHeaders.orEmpty(),
             customPayload = null,
             proxyEndpoint = null
         ).also {
