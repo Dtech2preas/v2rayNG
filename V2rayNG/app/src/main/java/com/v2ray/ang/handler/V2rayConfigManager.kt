@@ -25,6 +25,7 @@ import com.v2ray.ang.fmt.VmessFmt
 import com.v2ray.ang.fmt.WireguardFmt
 import com.v2ray.ang.util.HttpUtil
 import com.v2ray.ang.util.JsonUtil
+import com.v2ray.ang.util.ProxyPayload
 import com.v2ray.ang.util.Utils
 
 object V2rayConfigManager {
@@ -40,15 +41,16 @@ object V2rayConfigManager {
      * @param guid The unique identifier for the V2ray configuration.
      * @return A ConfigResult object containing the configuration details or indicating failure.
      */
-    fun getV2rayConfig(context: Context, guid: String): ConfigResult {
+    fun getV2rayConfig(context: Context, guid: String, payloadProxyPort: Int? = null): ConfigResult {
         try {
             val config = MmkvManager.decodeServerConfig(guid) ?: return ConfigResult(false)
+            val effectiveConfig = ProxyPayload.toWebSocketProfile(config) ?: config
             return if (config.configType == EConfigType.CUSTOM) {
                 getV2rayCustomConfig(guid, config)
             } else if (config.configType == EConfigType.POLICYGROUP) {
-                getV2rayGroupConfig(context, guid, config)
+                getV2rayGroupConfig(context, guid, effectiveConfig)
             } else {
-                getV2rayNormalConfig(context, guid, config)
+                getV2rayNormalConfig(context, guid, effectiveConfig, payloadProxyPort)
             }
         } catch (e: Exception) {
             Log.e(AppConfig.TAG, "Failed to get V2ray config", e)
@@ -66,13 +68,14 @@ object V2rayConfigManager {
     fun getV2rayConfig4Speedtest(context: Context, guid: String): ConfigResult {
         try {
             val config = MmkvManager.decodeServerConfig(guid) ?: return ConfigResult(false)
+            val effectiveConfig = ProxyPayload.toWebSocketProfile(config) ?: config
             return if (config.configType == EConfigType.CUSTOM) {
                 getV2rayCustomConfig(guid, config)
             } else if (config.configType == EConfigType.POLICYGROUP) {
                 // The number of policy groups will not be very large, so no special handling is needed.
-                getV2rayGroupConfig(context, guid, config)
+                getV2rayGroupConfig(context, guid, effectiveConfig)
             } else {
-                getV2rayNormalConfig4Speedtest(context, guid, config)
+                getV2rayNormalConfig4Speedtest(context, guid, effectiveConfig)
             }
         } catch (e: Exception) {
             Log.e(AppConfig.TAG, "Failed to get V2ray config for speedtest", e)
@@ -144,8 +147,20 @@ object V2rayConfigManager {
      * @param config The profile item containing the configuration details.
      * @return A ConfigResult object containing the result of the configuration retrieval.
      */
-    private fun getV2rayNormalConfig(context: Context, guid: String, config: ProfileItem): ConfigResult {
+    private fun getV2rayNormalConfig(
+        context: Context,
+        guid: String,
+        config: ProfileItem,
+        payloadProxyPort: Int?
+    ): ConfigResult {
         val result = ConfigResult(false)
+        if (!config.customPayload.isNullOrBlank()
+            && !ProxyPayload.isWebSocketPayload(config)
+            && payloadProxyPort == null
+        ) {
+            Log.e(AppConfig.TAG, "Raw custom payload requires the local payload proxy")
+            return result
+        }
 
         val address = config.server ?: return result
         if (!Utils.isPureIpAddress(address)) {
@@ -161,11 +176,45 @@ object V2rayConfigManager {
 
         getInbounds(v2rayConfig)
 
+        var primaryOutbound: OutboundBean? = null
         if (config.configType == EConfigType.HYSTERIA2) {
             result.socksPort = getPlusOutbounds(v2rayConfig, config) ?: return result
         } else {
-            getOutbounds(v2rayConfig, config) ?: return result
+            primaryOutbound = getOutbounds(v2rayConfig, config) ?: return result
             getMoreOutbounds(v2rayConfig, config.subscriptionId)
+        }
+        if (payloadProxyPort != null) {
+            val outbound = primaryOutbound ?: return result
+            val existingDialerProxy = outbound.streamSettings?.sockopt?.dialerProxy
+            if (outbound.tag != AppConfig.TAG_PROXY ||
+                (existingDialerProxy != null && existingDialerProxy != AppConfig.TAG_FRAGMENT)
+            ) {
+                Log.e(AppConfig.TAG, "Custom payload cannot be combined with a chained profile")
+                return result
+            }
+            v2rayConfig.outbounds.add(
+                OutboundBean(
+                    protocol = EConfigType.SOCKS.name.lowercase(),
+                    tag = "custom-payload-proxy",
+                    settings = OutSettingsBean(
+                        servers = listOf(
+                            OutSettingsBean.ServersBean(
+                                address = AppConfig.LOOPBACK,
+                                port = payloadProxyPort
+                            )
+                        )
+                    ),
+                    mux = null
+                )
+            )
+            if (existingDialerProxy == AppConfig.TAG_FRAGMENT) {
+                val fragmentOutbound =
+                    v2rayConfig.outbounds.firstOrNull { it.tag == AppConfig.TAG_FRAGMENT }
+                        ?: return result
+                fragmentOutbound.ensureSockopt().dialerProxy = "custom-payload-proxy"
+            } else {
+                outbound.ensureSockopt().dialerProxy = "custom-payload-proxy"
+            }
         }
 
         getRouting(v2rayConfig)
@@ -262,6 +311,10 @@ object V2rayConfigManager {
      */
     private fun getV2rayNormalConfig4Speedtest(context: Context, guid: String, config: ProfileItem): ConfigResult {
         val result = ConfigResult(false)
+        if (!config.customPayload.isNullOrBlank() && !ProxyPayload.isWebSocketPayload(config)) {
+            Log.e(AppConfig.TAG, "Raw custom payload is unavailable for standalone speed tests")
+            return result
+        }
 
         val address = config.server ?: return result
         if (!Utils.isPureIpAddress(address)) {
@@ -633,9 +686,9 @@ object V2rayConfigManager {
      *
      * @param v2rayConfig The V2ray configuration object to be modified
      * @param config The profile item containing connection details
-     * @return true if outbound configuration was successful, null if there was an error
+     * @return The configured outbound, or null if configuration failed
      */
-    private fun getOutbounds(v2rayConfig: V2rayConfig, config: ProfileItem): Boolean? {
+    private fun getOutbounds(v2rayConfig: V2rayConfig, config: ProfileItem): OutboundBean? {
         val outbound = convertProfile2Outbound(config) ?: return null
         val ret = updateOutboundWithGlobalSettings(outbound)
         if (!ret) return null
@@ -647,7 +700,7 @@ object V2rayConfigManager {
         }
 
         updateOutboundFragment(v2rayConfig)
-        return true
+        return outbound
     }
 
     /**
@@ -1148,7 +1201,7 @@ object V2rayConfigManager {
 
             NetworkType.WS.type -> {
                 val wssetting = StreamSettingsBean.WsSettingsBean()
-                wssetting.headers.Host = host.orEmpty()
+                wssetting.headers = profileItem.wsHeaders.ifEmpty { mapOf("Host" to host.orEmpty()) }
                 sni = host
                 wssetting.path = path ?: "/"
                 streamSettings.wsSettings = wssetting

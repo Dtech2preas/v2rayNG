@@ -58,6 +58,8 @@ open class FmtBase {
         config.headerType = queryParam["headerType"]
         config.host = queryParam["host"]
         config.path = queryParam["path"]
+        config.proxyEndpoint = queryParam["proxy"]
+        config.customPayload = queryParam["payload"]
 
         config.seed = queryParam["seed"]
         config.quicSecurity = queryParam["quicSecurity"]
@@ -108,6 +110,8 @@ open class FmtBase {
         config.spiderX.let { if (it.isNotNullEmpty()) dicQuery["spx"] = it.orEmpty() }
         config.mldsa65Verify.let { if (it.isNotNullEmpty()) dicQuery["pqv"] = it.orEmpty() }
         config.flow.let { if (it.isNotNullEmpty()) dicQuery["flow"] = it.orEmpty() }
+        config.proxyEndpoint.let { if (it.isNotNullEmpty()) dicQuery["proxy"] = it.orEmpty() }
+        config.customPayload.let { if (it.isNotNullEmpty()) dicQuery["payload"] = it.orEmpty() }
         // Add two keys for compatibility: "insecure" and "allowInsecure"
         if (config.security == AppConfig.TLS) {
             val insecureFlag = if (config.insecure == true) "1" else "0"

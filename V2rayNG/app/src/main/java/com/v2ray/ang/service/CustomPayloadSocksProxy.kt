@@ -1,0 +1,273 @@
+package com.v2ray.ang.service
+
+import android.util.Log
+import com.v2ray.ang.AppConfig
+import com.v2ray.ang.dto.ProfileItem
+import com.v2ray.ang.util.ProxyEndpoint
+import com.v2ray.ang.util.ProxyPayload
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.IOException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutorCompletionService
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+object CustomPayloadSocksProxy {
+    private const val CONNECT_TIMEOUT_MS = 10_000
+    private const val RESPONSE_TIMEOUT_MS = 10_000
+    private const val MAX_RESPONSE_HEADER_BYTES = 32 * 1024
+    private const val SOCKS_VERSION = 5
+
+    @Volatile
+    private var currentSession: Session? = null
+
+    @Synchronized
+    fun start(profile: ProfileItem, protectSocket: (Socket) -> Boolean): Int {
+        stop()
+        val payload = profile.customPayload?.takeIf { it.isNotBlank() }
+            ?: throw IllegalArgumentException("Custom payload is empty")
+        val endpoint = ProxyPayload.parseEndpoint(profile.proxyEndpoint)
+        val server = ServerSocket()
+        server.reuseAddress = true
+        server.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0))
+        val session = Session(profile, payload, endpoint, protectSocket, server)
+        currentSession = session
+        Thread({ acceptConnections(session) }, "custom-payload-socks")
+            .apply { isDaemon = true; start() }
+        return server.localPort
+    }
+
+    @Synchronized
+    fun stop() {
+        val session = currentSession ?: return
+        currentSession = null
+        session.running.set(false)
+        runCatching { session.server.close() }
+        session.sockets.forEach { runCatching { it.close() } }
+        session.workers.shutdownNow()
+    }
+
+    private fun acceptConnections(session: Session) {
+        while (session.running.get()) {
+            try {
+                val client = session.server.accept()
+                if (!session.running.get()) {
+                    client.close()
+                    return
+                }
+                session.sockets.add(client)
+                session.workers.execute { handleConnection(client, session) }
+            } catch (e: IOException) {
+                if (session.running.get()) {
+                    Log.e(AppConfig.TAG, "Custom payload proxy accept failed", e)
+                }
+                return
+            }
+        }
+    }
+
+    private fun handleConnection(client: Socket, session: Session) {
+        var remote: Socket? = null
+        var socksReplySent = false
+        try {
+            client.soTimeout = RESPONSE_TIMEOUT_MS
+            val input = DataInputStream(client.getInputStream())
+            val output = client.getOutputStream()
+            val version = input.readUnsignedByte()
+            val methodCount = input.readUnsignedByte()
+            val methods = ByteArray(methodCount)
+            input.readFully(methods)
+            if (version != SOCKS_VERSION || methods.none { it.toInt() == 0 }) {
+                output.write(byteArrayOf(SOCKS_VERSION.toByte(), 0xff.toByte()))
+                return
+            }
+            output.write(byteArrayOf(SOCKS_VERSION.toByte(), 0))
+
+            val requestVersion = input.readUnsignedByte()
+            val command = input.readUnsignedByte()
+            input.readUnsignedByte()
+            val addressType = input.readUnsignedByte()
+            if (requestVersion != SOCKS_VERSION || command != 1) {
+                sendSocksReply(output, 7)
+                socksReplySent = true
+                return
+            }
+            val destinationHost = readDestinationHost(input, addressType)
+            val destinationPort = input.readUnsignedShort()
+            if (destinationPort == 0) {
+                sendSocksReply(output, 1)
+                socksReplySent = true
+                return
+            }
+
+            val targetHost = session.profile.sni?.takeIf { it.isNotBlank() }
+                ?: session.profile.host?.substringBefore(',')?.takeIf { it.isNotBlank() }
+                ?: destinationHost
+            val targetPort = session.profile.serverPort?.takeIf { it.isNotBlank() }
+                ?: destinationPort.toString()
+            val connectAddress = session.endpoint?.host ?: destinationHost
+            val connectPort = session.endpoint?.port ?: destinationPort
+
+            val upstream = Socket()
+            remote = upstream
+            session.sockets.add(upstream)
+            if (!session.protectSocket(upstream)) {
+                throw IOException("Unable to protect custom payload upstream socket")
+            }
+            upstream.connect(
+                InetSocketAddress(connectAddress, connectPort),
+                CONNECT_TIMEOUT_MS
+            )
+            upstream.soTimeout = RESPONSE_TIMEOUT_MS
+            val expandedPayload = ProxyPayload.expand(
+                session.payload,
+                targetHost,
+                targetPort
+            )
+            upstream.getOutputStream().apply {
+                write(expandedPayload.toByteArray(StandardCharsets.ISO_8859_1))
+                flush()
+            }
+
+            val responseHeader = readResponseHeader(upstream)
+            if (!isSuccessfulUpgradeOrConnect(responseHeader)) {
+                sendSocksReply(output, 1)
+                socksReplySent = true
+                throw IOException("Custom payload received a non-success HTTP response")
+            }
+
+            upstream.soTimeout = 0
+            client.soTimeout = 0
+            sendSocksReply(output, 0)
+            socksReplySent = true
+            relay(client, upstream, session)
+        } catch (e: IOException) {
+            Log.w(AppConfig.TAG, "Custom payload proxy connection failed", e)
+            if (!socksReplySent) {
+                runCatching { sendSocksReply(client.getOutputStream(), 1) }
+            }
+        } catch (e: IllegalArgumentException) {
+            Log.w(AppConfig.TAG, "Invalid custom payload proxy request", e)
+            if (!socksReplySent) {
+                runCatching { sendSocksReply(client.getOutputStream(), 1) }
+            }
+        } finally {
+            session.sockets.remove(client)
+            remote?.let { session.sockets.remove(it) }
+            runCatching { client.close() }
+            runCatching { remote?.close() }
+        }
+    }
+
+    private fun readDestinationHost(input: DataInputStream, addressType: Int): String {
+        return when (addressType) {
+            1 -> {
+                val address = ByteArray(4)
+                input.readFully(address)
+                InetAddress.getByAddress(address).hostAddress
+            }
+            3 -> {
+                val length = input.readUnsignedByte()
+                require(length > 0) { "Empty SOCKS5 destination host" }
+                val address = ByteArray(length)
+                input.readFully(address)
+                String(address, StandardCharsets.UTF_8)
+            }
+            4 -> {
+                val address = ByteArray(16)
+                input.readFully(address)
+                InetAddress.getByAddress(address).hostAddress
+            }
+            else -> throw IllegalArgumentException("Unsupported SOCKS5 address type")
+        }
+    }
+
+    private fun readResponseHeader(socket: Socket): String {
+        val input = socket.getInputStream()
+        val bytes = ByteArrayOutputStream()
+        var matched = 0
+        val terminator = byteArrayOf('\r'.code.toByte(), '\n'.code.toByte(), '\r'.code.toByte(), '\n'.code.toByte())
+        while (bytes.size() < MAX_RESPONSE_HEADER_BYTES) {
+            val value = input.read()
+            if (value < 0) throw IOException("Upstream closed before completing the HTTP response header")
+            bytes.write(value)
+            if (value.toByte() == terminator[matched]) {
+                matched++
+                if (matched == terminator.size) {
+                    return bytes.toString(StandardCharsets.ISO_8859_1.name())
+                }
+            } else {
+                matched = if (value.toByte() == terminator[0]) 1 else 0
+            }
+        }
+        throw IOException("Upstream HTTP response header exceeded the size limit")
+    }
+
+    private fun isSuccessfulUpgradeOrConnect(responseHeader: String): Boolean {
+        val statusCode = Regex("^HTTP/\\d(?:\\.\\d)?\\s+(\\d{3})\\b")
+            .find(responseHeader.lineSequence().firstOrNull().orEmpty())
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.toIntOrNull()
+            ?: return false
+        return statusCode in 200..299 || statusCode == 101
+    }
+
+    private fun sendSocksReply(output: java.io.OutputStream, reply: Int) {
+        output.write(
+            byteArrayOf(
+                SOCKS_VERSION.toByte(),
+                reply.toByte(),
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+            )
+        )
+        output.flush()
+    }
+
+    private fun relay(client: Socket, remote: Socket, session: Session) {
+        val completions = ExecutorCompletionService<Unit>(session.workers)
+        completions.submit {
+            client.getInputStream().copyTo(remote.getOutputStream())
+            remote.shutdownOutput()
+            Unit
+        }
+        completions.submit {
+            remote.getInputStream().copyTo(client.getOutputStream())
+            client.shutdownOutput()
+            Unit
+        }
+        try {
+            completions.take().get()
+        } catch (e: Exception) {
+            Log.w(AppConfig.TAG, "Custom payload stream relay ended", e)
+        } finally {
+            runCatching { client.close() }
+            runCatching { remote.close() }
+        }
+    }
+
+    private class Session(
+        val profile: ProfileItem,
+        val payload: String,
+        val endpoint: ProxyEndpoint?,
+        val protectSocket: (Socket) -> Boolean,
+        val server: ServerSocket
+    ) {
+        val running = AtomicBoolean(true)
+        val sockets = ConcurrentHashMap.newKeySet<Socket>()
+        val workers = Executors.newCachedThreadPool()
+    }
+}

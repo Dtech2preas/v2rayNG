@@ -1,0 +1,60 @@
+package com.v2ray.ang
+
+import com.v2ray.ang.dto.EConfigType
+import com.v2ray.ang.dto.ProfileItem
+import com.v2ray.ang.util.ProxyPayload
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class ProxyPayloadTest {
+    @Test
+    fun expandsRawPayloadPlaceholders() {
+        val payload = "[method] [host_port] [protocol][crlf]Host: [host][crlf][crlf]"
+
+        assertEquals(
+            "CONNECT origin.example:8443 HTTP/1.1\r\nHost: origin.example\r\n\r\n",
+            ProxyPayload.expand(payload, "origin.example", "8443")
+        )
+    }
+
+    @Test
+    fun convertsWebSocketPayloadToProfileSettings() {
+        val profile = ProfileItem.create(EConfigType.VLESS).apply {
+            server = "origin.example"
+            serverPort = "443"
+            sni = "origin.example"
+            proxyEndpoint = "203.0.113.8:8443"
+            customPayload = "GET /tunnel HTTP/1.1[crlf]Host: [host][crlf]Upgrade: websocket[crlf]Connection: Upgrade[crlf]X-Token: abc[crlf][crlf]"
+        }
+
+        val converted = ProxyPayload.toWebSocketProfile(profile)!!
+
+        assertEquals("203.0.113.8", converted.server)
+        assertEquals("8443", converted.serverPort)
+        assertEquals("ws", converted.network)
+        assertEquals("/tunnel", converted.path)
+        assertEquals("origin.example", converted.host)
+        assertEquals("origin.example", converted.sni)
+        assertEquals("abc", converted.wsHeaders["X-Token"])
+        assertEquals("origin.example", converted.wsHeaders["Host"])
+        assertNull(converted.customPayload)
+        assertNull(converted.proxyEndpoint)
+    }
+
+    @Test
+    fun distinguishesRawPayloadFromWebSocketPayload() {
+        val profile = ProfileItem.create(EConfigType.VLESS).apply {
+            customPayload = "CONNECT [host_port] HTTP/1.1[crlf][crlf]"
+        }
+
+        assertFalse(ProxyPayload.isWebSocketPayload(profile))
+        assertNull(ProxyPayload.toWebSocketProfile(profile))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsInvalidProxyPort() {
+        ProxyPayload.parseEndpoint("proxy.example:70000")
+    }
+}

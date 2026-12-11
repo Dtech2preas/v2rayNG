@@ -28,6 +28,7 @@ import com.v2ray.ang.extension.toast
 import com.v2ray.ang.extension.toastSuccess
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.util.JsonUtil
+import com.v2ray.ang.util.ProxyPayload
 import com.v2ray.ang.util.Utils
 
 class ServerActivity : BaseActivity() {
@@ -109,6 +110,8 @@ class ServerActivity : BaseActivity() {
     private val sp_header_type_title: TextView? by lazy { findViewById(R.id.sp_header_type_title) }
     private val tv_request_host: TextView? by lazy { findViewById(R.id.tv_request_host) }
     private val et_request_host: EditText? by lazy { findViewById(R.id.et_request_host) }
+    private val et_proxy_endpoint: EditText? by lazy { findViewById(R.id.et_proxy_endpoint) }
+    private val et_custom_payload: EditText? by lazy { findViewById(R.id.et_custom_payload) }
     private val tv_path: TextView? by lazy { findViewById(R.id.tv_path) }
     private val et_path: EditText? by lazy { findViewById(R.id.et_path) }
     private val sp_stream_alpn: Spinner? by lazy { findViewById(R.id.sp_stream_alpn) } //uTLS
@@ -404,6 +407,8 @@ class ServerActivity : BaseActivity() {
         if (network >= 0) {
             sp_network?.setSelection(network)
         }
+        et_proxy_endpoint?.setText(config.proxyEndpoint.orEmpty())
+        et_custom_payload?.setText(config.customPayload.orEmpty())
         return true
     }
 
@@ -420,6 +425,8 @@ class ServerActivity : BaseActivity() {
 
         sp_header_type?.setSelection(0)
         et_request_host?.text = null
+        et_proxy_endpoint?.text = null
+        et_custom_payload?.text = null
         et_path?.text = null
         sp_stream_security?.setSelection(0)
         sp_allow_insecure?.setSelection(0)
@@ -481,10 +488,22 @@ class ServerActivity : BaseActivity() {
                 return false
             }
         }
+        try {
+            ProxyPayload.parseEndpoint(et_proxy_endpoint?.text?.toString())
+        } catch (_: IllegalArgumentException) {
+            toast(R.string.server_lab_proxy_endpoint_invalid)
+            return false
+        }
 
         saveCommon(config)
         saveStreamSettings(config)
         saveTls(config)
+        try {
+            ProxyPayload.toWebSocketProfile(config)
+        } catch (_: IllegalArgumentException) {
+            toast(R.string.server_lab_custom_payload_invalid)
+            return false
+        }
 
         if (config.subscriptionId.isEmpty() && !subscriptionId.isNullOrEmpty()) {
             config.subscriptionId = subscriptionId.orEmpty()
@@ -501,6 +520,12 @@ class ServerActivity : BaseActivity() {
         config.server = et_address.text.toString().trim()
         config.serverPort = et_port.text.toString().trim()
         config.password = et_id.text.toString().trim()
+        et_proxy_endpoint?.let {
+            config.proxyEndpoint = it.text.toString().trim().takeIf { value -> value.isNotEmpty() }
+        }
+        et_custom_payload?.let {
+            config.customPayload = it.text.toString().takeIf { payload -> payload.isNotBlank() }
+        }
 
         if (config.configType == EConfigType.VMESS) {
             config.method = securitys[sp_security?.selectedItemPosition ?: 0]

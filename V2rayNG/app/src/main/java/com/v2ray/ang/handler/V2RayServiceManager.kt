@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.VpnService
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
@@ -13,10 +14,12 @@ import com.v2ray.ang.R
 import com.v2ray.ang.dto.EConfigType
 import com.v2ray.ang.dto.ProfileItem
 import com.v2ray.ang.extension.toast
+import com.v2ray.ang.service.CustomPayloadSocksProxy
 import com.v2ray.ang.service.ServiceControl
 import com.v2ray.ang.service.V2RayProxyOnlyService
 import com.v2ray.ang.service.V2RayVpnService
 import com.v2ray.ang.util.MessageUtil
+import com.v2ray.ang.util.ProxyPayload
 import com.v2ray.ang.util.Utils
 import go.Seq
 import kotlinx.coroutines.CoroutineScope
@@ -30,6 +33,7 @@ import libv2ray.CoreCallbackHandler
 import libv2ray.CoreController
 import libv2ray.Libv2ray
 import java.lang.ref.SoftReference
+import java.net.Socket
 
 object V2RayServiceManager {
 
@@ -154,9 +158,26 @@ object V2RayServiceManager {
             ?: return reportStartFailure(service, R.string.connection_error_no_profile)
         val config = MmkvManager.decodeServerConfig(guid)
             ?: return reportStartFailure(service, R.string.connection_error_invalid_profile)
-        val result = V2rayConfigManager.getV2rayConfig(service, guid)
-        if (!result.status)
+        val payloadProxyPort = try {
+            if (!config.customPayload.isNullOrBlank() && !ProxyPayload.isWebSocketPayload(config)) {
+                val protectSocket: (Socket) -> Boolean = { socket ->
+                    val vpnService = service as? VpnService
+                    vpnService == null || vpnService.protect(socket)
+                }
+                CustomPayloadSocksProxy.start(config, protectSocket)
+            } else {
+                CustomPayloadSocksProxy.stop()
+                null
+            }
+        } catch (e: Exception) {
+            Log.e(AppConfig.TAG, "Failed to start custom payload proxy", e)
             return reportStartFailure(service, R.string.connection_error_config)
+        }
+        val result = V2rayConfigManager.getV2rayConfig(service, guid, payloadProxyPort)
+        if (!result.status) {
+            CustomPayloadSocksProxy.stop()
+            return reportStartFailure(service, R.string.connection_error_config)
+        }
 
         try {
             val mFilter = IntentFilter(AppConfig.BROADCAST_ACTION_SERVICE)
@@ -166,6 +187,7 @@ object V2RayServiceManager {
             ContextCompat.registerReceiver(service, mMsgReceive, mFilter, Utils.receiverFlags())
         } catch (e: Exception) {
             Log.e(AppConfig.TAG, "Failed to register broadcast receiver", e)
+            CustomPayloadSocksProxy.stop()
             return reportStartFailure(service, R.string.connection_error_generic)
         }
 
@@ -237,6 +259,7 @@ object V2RayServiceManager {
      * @return True if the core was stopped successfully, false otherwise.
      */
     fun stopCoreLoop(): Boolean {
+        CustomPayloadSocksProxy.stop()
         val service = getService() ?: return false
 
         timeMonitorJob?.cancel()

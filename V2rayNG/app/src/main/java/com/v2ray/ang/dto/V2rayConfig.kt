@@ -212,13 +212,11 @@ data class V2rayConfig(
 
             data class WsSettingsBean(
                 var path: String? = null,
-                var headers: HeadersBean = HeadersBean(),
+                var headers: Map<String, String> = emptyMap(),
                 val maxEarlyData: Int? = null,
                 val useBrowserForwarding: Boolean? = null,
                 val acceptProxyProtocol: Boolean? = null
-            ) {
-                data class HeadersBean(var Host: String = "")
-            }
+            )
 
             data class HttpupgradeSettingsBean(
                 var path: String? = null,
@@ -415,7 +413,7 @@ data class V2rayConfig(
                         val wsSetting = streamSettings?.wsSettings ?: return null
                         listOf(
                             "",
-                            wsSetting.headers.Host,
+                            wsSetting.headers["Host"].orEmpty(),
                             wsSetting.path
                         )
                     }

@@ -26,6 +26,10 @@ data class ProfileItem(
     var headerType: String? = null,
     var host: String? = null,
     var path: String? = null,
+    var proxyEndpoint: String? = null,
+    var customPayload: String? = null,
+    @Transient
+    var wsHeaders: Map<String, String> = emptyMap(),
     var seed: String? = null,
     var quicSecurity: String? = null,
     var quicKey: String? = null,
@@ -99,6 +103,8 @@ data class ProfileItem(
                 && this.headerType == other.headerType
                 && this.host == other.host
                 && this.path == other.path
+                && this.proxyEndpoint == other.proxyEndpoint
+                && this.customPayload == other.customPayload
                 && this.seed == other.seed
                 && this.quicSecurity == other.quicSecurity
                 && this.quicKey == other.quicKey
@@ -141,7 +147,7 @@ data class ProfileItem(
     override fun hashCode(): Int {
         return listOf(
             configType, server, serverPort, password, method, flow, username,
-            network, headerType, host, path, seed, quicSecurity, quicKey, mode,
+            network, headerType, host, path, proxyEndpoint, customPayload, seed, quicSecurity, quicKey, mode,
             serviceName, authority, xhttpMode, xhttpExtra,
             security, sni, alpn, fingerPrint, insecure, echConfigList, echForceQuery,
             publicKey, shortId, spiderX, mldsa65Verify,

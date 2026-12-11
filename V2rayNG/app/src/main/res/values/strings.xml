@@ -80,6 +80,12 @@
     <string name="server_lab_request_host_quic">QUIC security</string>
     <string name="server_lab_request_host_grpc">gRPC Authority</string>
     <string name="server_lab_path">path</string>
+    <string name="server_lab_proxy_endpoint">Proxy IP:Port (optional)</string>
+    <string name="server_lab_proxy_endpoint_hint">host:port or [IPv6]:port</string>
+    <string name="server_lab_custom_payload">Custom HTTP payload (optional)</string>
+    <string name="server_lab_custom_payload_hint">Placeholders: [crlf], [lf], [cr], [host], [port], [host_port], [method], [protocol]</string>
+    <string name="server_lab_proxy_endpoint_invalid">Proxy endpoint must be host:port or [IPv6]:port, with a port from 1 to 65535.</string>
+    <string name="server_lab_custom_payload_invalid">WebSocket payload must include a GET request, Upgrade: websocket, and a Host header.</string>
     <string name="server_lab_path_ws">ws path</string>
     <string name="server_lab_path_httpupgrade">httpupgrade path</string>
     <string name="server_lab_path_xhttp">xhttp path</string>
