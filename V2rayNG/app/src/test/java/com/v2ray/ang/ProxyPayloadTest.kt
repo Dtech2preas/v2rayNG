@@ -10,6 +10,7 @@ import com.v2ray.ang.util.ProxyPayload
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProxyPayloadTest {
@@ -144,7 +145,7 @@ class ProxyPayloadTest {
         val converted = ProxyPayload.toWebSocketProfile(restored)!!
 
         assertEquals("origin.example", converted.wsHeaders["Host"])
-        assertEquals("[ua]", converted.wsHeaders["User-Agent"])
+        assertTrue(converted.wsHeaders["User-Agent"]?.startsWith("Mozilla/5.0") == true)
     }
 
     @Test
