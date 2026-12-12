@@ -229,14 +229,7 @@ class MainActivity : BaseActivity() {
         engineStateMonitorJob?.cancel()
         engineStateMonitorJob = lifecycleScope.launch {
             while (isActive) {
-                if (mainViewModel.isRunning.value == true &&
-                    mainViewModel.isLoading.value != true &&
-                    !V2RayServiceManager.isRunning()
-                ) {
-                    mainViewModel.connectionProbeResult.value = null
-                    mainViewModel.connectionMessage.value = null
-                    mainViewModel.isRunning.value = false
-                }
+                mainViewModel.synchronizeEngineState()
                 delay(1_000L)
             }
         }
@@ -253,6 +246,10 @@ class MainActivity : BaseActivity() {
     private fun handleConnectClick() {
         val engineRunning = V2RayServiceManager.isRunning()
         if (engineRunning) {
+            if (mainViewModel.isRunning.value != true) {
+                mainViewModel.synchronizeEngineState()
+                return
+            }
             mainViewModel.connectionMessage.value = null
             mainViewModel.isLoading.value = false
             V2RayServiceManager.stopVService(this)

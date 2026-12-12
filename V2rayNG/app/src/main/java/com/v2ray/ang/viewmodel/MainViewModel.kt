@@ -24,6 +24,7 @@ import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.handler.SpeedtestManager
 import com.v2ray.ang.handler.SubscriptionUpdater
+import com.v2ray.ang.handler.V2RayServiceManager
 import com.v2ray.ang.util.MessageUtil
 import com.v2ray.ang.util.Utils
 import kotlinx.coroutines.CoroutineScope
@@ -53,17 +54,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val tcpingTestScope by lazy { CoroutineScope(Dispatchers.IO) }
     private var timePollJob: Job? = null
     private var isRestarting = false
+    private var isListening = false
 
     /**
      * Refer to the official documentation for [registerReceiver](https://developer.android.com/reference/androidx/core/content/ContextCompat#registerReceiver(android.content.Context,android.content.BroadcastReceiver,android.content.IntentFilter,int):
      * `registerReceiver(Context, BroadcastReceiver, IntentFilter, int)`.
      */
     fun startListenBroadcast() {
-        isRunning.value = false
-        isLoading.value = false
-        val mFilter = IntentFilter(AppConfig.BROADCAST_ACTION_ACTIVITY)
-        ContextCompat.registerReceiver(getApplication(), mMsgReceiver, mFilter, Utils.receiverFlags())
+        if (!isListening) {
+            val mFilter = IntentFilter(AppConfig.BROADCAST_ACTION_ACTIVITY)
+            ContextCompat.registerReceiver(getApplication(), mMsgReceiver, mFilter, Utils.receiverFlags())
+            isListening = true
+        }
+        synchronizeEngineState()
         MessageUtil.sendMsg2Service(getApplication(), AppConfig.MSG_REGISTER_CLIENT, "")
+    }
+
+    fun synchronizeEngineState(force: Boolean = false) {
+        val engineRunning = V2RayServiceManager.isRunning()
+        if (engineRunning) {
+            if (isRestarting && !force) return
+            if (isRunning.value != true) {
+                connectionMessage.value = null
+                connectionProbeResult.value = null
+            }
+            isRunning.value = true
+            isLoading.value = false
+            isRestarting = false
+        } else {
+            connectionProbeResult.value = null
+            isRunning.value = false
+            if (!isRestarting && isLoading.value != true) {
+                isLoading.value = false
+                connectionMessage.value = null
+            }
+        }
     }
 
     /**
@@ -71,6 +96,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     override fun onCleared() {
         getApplication<AngApplication>().unregisterReceiver(mMsgReceiver)
+        isListening = false
         tcpingTestScope.coroutineContext[Job]?.cancelChildren()
         timePollJob?.cancel()
         SpeedtestManager.closeAllTcpSockets()
@@ -467,20 +493,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         override fun onReceive(ctx: Context?, intent: Intent?) {
             when (intent?.getIntExtra("key", 0)) {
                 AppConfig.MSG_STATE_RUNNING -> {
-                    isRestarting = false
-                    connectionMessage.value = null
-                    connectionProbeResult.value = null
-                    isRunning.value = true
-                    isLoading.value = false
+                    synchronizeEngineState(force = true)
                 }
 
                 AppConfig.MSG_STATE_NOT_RUNNING -> {
-                    connectionProbeResult.value = null
-                    isRunning.value = false
-                    if (!isRestarting) {
-                        isLoading.value = false
-                        connectionMessage.value = null
-                    }
+                    synchronizeEngineState()
                 }
 
                 AppConfig.MSG_STATE_START_SUCCESS -> {
@@ -496,9 +513,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val message = intent.getStringExtra("content")
                         ?.takeIf { it.isNotBlank() }
                         ?: getApplication<AngApplication>().getString(R.string.connection_error_generic)
-                    isRunning.value = false
-                    isLoading.value = false
-                    isRestarting = false
+                    if (V2RayServiceManager.isRunning()) {
+                        synchronizeEngineState(force = true)
+                    } else {
+                        isRunning.value = false
+                        isLoading.value = false
+                        isRestarting = false
+                    }
                     connectionMessage.value = message
                     connectionProbeResult.value = null
                     getApplication<AngApplication>().toastError(message)
@@ -513,12 +534,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 AppConfig.MSG_STATE_STOP_SUCCESS -> {
-                    connectionProbeResult.value = null
-                    isRunning.value = false
-                    if (!isRestarting) {
-                        isLoading.value = false
-                        connectionMessage.value = null
-                    }
+                    synchronizeEngineState()
                 }
 
                 AppConfig.MSG_MEASURE_DELAY_SUCCESS -> {
