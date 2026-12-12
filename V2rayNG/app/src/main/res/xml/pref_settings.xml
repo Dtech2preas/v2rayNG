@@ -240,6 +240,12 @@
             android:summary="@string/summary_pref_dns_hosts"
             android:title="@string/title_pref_dns_hosts" />
 
+        <CheckBoxPreference
+            android:defaultValue="false"
+            android:key="pref_verbose_debug_logging"
+            android:summary="@string/summary_pref_verbose_debug_logging"
+            android:title="@string/title_pref_verbose_debug_logging" />
+
         <ListPreference
             android:defaultValue="warning"
             android:entries="@array/core_loglevel"

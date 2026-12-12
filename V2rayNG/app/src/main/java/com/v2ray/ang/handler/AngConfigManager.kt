@@ -33,9 +33,18 @@ object AngConfigManager {
     internal fun decodeBatchInput(input: String?): String {
         val trimmed = input?.trim()
         if (trimmed != null && configUriSchemes.any { trimmed.startsWith(it, ignoreCase = true) }) {
-            return trimmed
+            return sanitizeSingleLineUri(trimmed)
         }
         return Utils.decode(input)
+    }
+
+    private fun sanitizeSingleLineUri(input: String): String {
+        val singleLineSchemes = listOf("vless", "vmess", "trojan", "ss")
+        if (singleLineSchemes.none { input.startsWith("$it://", ignoreCase = true) }) {
+            return input
+        }
+        val schemeCount = Regex("(?i)(?:vless|vmess|trojan|ss)://").findAll(input).count()
+        return if (schemeCount == 1) input.replace("\r", "").replace("\n", "") else input
     }
 
 

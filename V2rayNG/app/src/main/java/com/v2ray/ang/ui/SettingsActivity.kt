@@ -239,6 +239,10 @@ class SettingsActivity : BaseActivity() {
         }
 
         private fun initSharedPreference() {
+            if (MmkvManager.decodeSettingsString(AppConfig.PREF_LOGLEVEL) == "debug") {
+                MmkvManager.encodeSettings(AppConfig.PREF_LOGLEVEL, "warning")
+            }
+
             listOf(
                 //localDnsPort,
                 vpnDns,
@@ -276,7 +280,8 @@ class SettingsActivity : BaseActivity() {
                 AppConfig.PREF_DOUBLE_COLUMN_DISPLAY,
                 AppConfig.PREF_PREFER_IPV6,
                 AppConfig.PREF_PROXY_SHARING,
-                AppConfig.PREF_ALLOW_INSECURE
+                AppConfig.PREF_ALLOW_INSECURE,
+                AppConfig.PREF_VERBOSE_DEBUG_LOGGING
             ).forEach { key ->
                 findPreference<CheckBoxPreference>(key)?.isChecked =
                     MmkvManager.decodeSettingsBool(key, false)

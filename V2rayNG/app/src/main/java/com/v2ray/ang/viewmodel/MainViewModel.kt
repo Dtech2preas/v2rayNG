@@ -518,6 +518,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     updateTestResultAction.value = intent.getStringExtra("content")
                 }
 
+                AppConfig.MSG_CONNECTION_DIAGNOSTIC_HINT -> {
+                    connectionMessage.value = intent.getStringExtra("content")
+                }
+
                 AppConfig.MSG_MEASURE_CONFIG_SUCCESS -> {
                     val resultPair = intent.serializable<Pair<String, Long>>("content") ?: return
                     MmkvManager.encodeServerTestDelayMillis(resultPair.first, resultPair.second)

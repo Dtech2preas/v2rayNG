@@ -106,7 +106,6 @@
     </string-array>
 
     <string-array name="core_loglevel" translatable="false">
-        <item>debug</item>
         <item>info</item>
         <item>warning</item>
         <item>error</item>

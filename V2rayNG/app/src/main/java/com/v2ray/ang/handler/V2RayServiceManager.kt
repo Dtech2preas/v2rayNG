@@ -19,6 +19,7 @@ import com.v2ray.ang.service.CustomPayloadSocksProxy
 import com.v2ray.ang.service.ServiceControl
 import com.v2ray.ang.service.V2RayProxyOnlyService
 import com.v2ray.ang.service.V2RayVpnService
+import com.v2ray.ang.util.ConnectionDiagnostics
 import com.v2ray.ang.util.MessageUtil
 import com.v2ray.ang.util.ProxyPayload
 import com.v2ray.ang.util.Utils
@@ -201,8 +202,10 @@ object V2RayServiceManager {
         currentConfig = config
 
         try {
-            if (BuildConfig.DEBUG) {
+            if (MmkvManager.decodeSettingsBool(AppConfig.PREF_VERBOSE_DEBUG_LOGGING, false)) {
                 logSanitizedOutbounds(result.content)
+            }
+            if (BuildConfig.DEBUG) {
                 Log.d(AppConfig.DEBUG_TAG, "Starting Xray core elapsedRealtime=${SystemClock.elapsedRealtime()}")
             }
             coreController.startLoop(result.content)
@@ -212,7 +215,10 @@ object V2RayServiceManager {
         } catch (e: Exception) {
             Log.e(AppConfig.TAG, "Failed to start Core loop", e)
             stopCoreLoop()
-            return reportStartFailure(service, R.string.connection_error_core)
+            return reportStartFailure(
+                service,
+                ConnectionDiagnostics.hintResource(e.toString()) ?: R.string.connection_error_core
+            )
         }
 
         if (coreController.isRunning == false) {
@@ -359,27 +365,37 @@ object V2RayServiceManager {
         CoroutineScope(Dispatchers.IO).launch {
             val service = getService() ?: return@launch
             var time = -1L
-            var errorStr = ""
+            var errorMessage = ""
 
             try {
                 time = coreController.measureDelay(SettingsManager.getDelayTestUrl())
             } catch (e: Exception) {
                 Log.e(AppConfig.TAG, "Failed to measure delay with primary URL", e)
-                errorStr = e.message?.substringAfter("\":") ?: "empty message"
+                errorMessage = diagnosticText(e)
             }
             if (time == -1L) {
                 try {
                     time = coreController.measureDelay(SettingsManager.getDelayTestUrl(true))
                 } catch (e: Exception) {
                     Log.e(AppConfig.TAG, "Failed to measure delay with alternative URL", e)
-                    errorStr = e.message?.substringAfter("\":") ?: "empty message"
+                    errorMessage = diagnosticText(e)
                 }
             }
 
             val result = if (time >= 0) {
                 service.getString(R.string.connection_test_available, time)
             } else {
-                service.getString(R.string.connection_test_error, errorStr)
+                val hintResource = ConnectionDiagnostics.hintResource(errorMessage)
+                if (hintResource != null) {
+                    MessageUtil.sendMsg2UI(
+                        service,
+                        AppConfig.MSG_CONNECTION_DIAGNOSTIC_HINT,
+                        service.getString(hintResource)
+                    )
+                    service.getString(hintResource)
+                } else {
+                    service.getString(R.string.connection_test_error, errorMessage)
+                }
             }
             MessageUtil.sendMsg2UI(service, AppConfig.MSG_MEASURE_DELAY_SUCCESS, result)
 
@@ -391,6 +407,11 @@ object V2RayServiceManager {
             }
         }
     }
+
+    private fun diagnosticText(error: Throwable): String =
+        generateSequence(error) { it.cause }
+            .mapNotNull { it.message }
+            .joinToString(" ")
 
     /**
      * Gets the current service instance.
@@ -435,6 +456,13 @@ object V2RayServiceManager {
          * @return Always returns 0.
          */
         override fun onEmitStatus(l: Long, s: String?): Long {
+            val hintResource = ConnectionDiagnostics.hintResource(s) ?: return 0
+            val service = getService() ?: return 0
+            MessageUtil.sendMsg2UI(
+                service,
+                AppConfig.MSG_CONNECTION_DIAGNOSTIC_HINT,
+                service.getString(hintResource)
+            )
             return 0
         }
     }

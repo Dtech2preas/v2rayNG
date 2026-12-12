@@ -4,7 +4,6 @@ import android.content.Context
 import android.text.TextUtils
 import android.util.Log
 import com.v2ray.ang.AppConfig
-import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.dto.ConfigResult
 import com.v2ray.ang.dto.EConfigType
@@ -32,6 +31,15 @@ import com.v2ray.ang.util.Utils
 object V2rayConfigManager {
     private var initConfigCache: String? = null
     var overrideSni: String? = null
+
+    private fun getCoreLogLevel(): String {
+        if (MmkvManager.decodeSettingsBool(AppConfig.PREF_VERBOSE_DEBUG_LOGGING, false)) {
+            return "debug"
+        }
+        return MmkvManager.decodeSettingsString(AppConfig.PREF_LOGLEVEL)
+            ?.takeUnless { it == "debug" }
+            ?: "warning"
+    }
 
     //region get config function
 
@@ -172,7 +180,7 @@ object V2rayConfigManager {
         }
 
         val v2rayConfig = initV2rayConfig(context) ?: return result
-        v2rayConfig.log.loglevel = if (BuildConfig.DEBUG) "debug" else MmkvManager.decodeSettingsString(AppConfig.PREF_LOGLEVEL) ?: "warning"
+        v2rayConfig.log.loglevel = getCoreLogLevel()
         v2rayConfig.remarks = config.remarks
 
         getInbounds(v2rayConfig)
@@ -258,7 +266,7 @@ object V2rayConfigManager {
         }
 
         val v2rayConfig = initV2rayConfig(context) ?: return null
-        v2rayConfig.log.loglevel = if (BuildConfig.DEBUG) "debug" else MmkvManager.decodeSettingsString(AppConfig.PREF_LOGLEVEL) ?: "warning"
+        v2rayConfig.log.loglevel = getCoreLogLevel()
         v2rayConfig.remarks = config.remarks
 
         getInbounds(v2rayConfig)
@@ -334,7 +342,7 @@ object V2rayConfigManager {
             getMoreOutbounds(v2rayConfig, config.subscriptionId)
         }
 
-        v2rayConfig.log.loglevel = if (BuildConfig.DEBUG) "debug" else MmkvManager.decodeSettingsString(AppConfig.PREF_LOGLEVEL) ?: "warning"
+        v2rayConfig.log.loglevel = getCoreLogLevel()
         v2rayConfig.inbounds.clear()
         v2rayConfig.routing.rules.clear()
         v2rayConfig.dns = null

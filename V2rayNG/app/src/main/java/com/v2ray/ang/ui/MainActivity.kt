@@ -1,7 +1,6 @@
 package com.v2ray.ang.ui
 
 import android.Manifest
-import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
@@ -19,6 +18,7 @@ import android.view.animation.AlphaAnimation
 import android.view.animation.Animation
 import android.view.animation.ScaleAnimation
 import android.widget.EditText
+import android.widget.HorizontalScrollView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
@@ -30,8 +30,13 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.GravityCompat
 import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
-import androidx.recyclerview.widget.GridLayoutManager
-import com.google.android.material.tabs.TabLayout
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.bottomsheet.BottomSheetBehavior
+import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.chip.Chip
+import com.google.android.material.chip.ChipGroup
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.AppConfig.VPN
 import com.v2ray.ang.R
@@ -62,7 +67,10 @@ class MainActivity : BaseActivity() {
         ActivityMainBinding.inflate(layoutInflater)
     }
 
-    private val adapter by lazy { MainRecyclerAdapter(this) }
+    private var serverPickerDialog: BottomSheetDialog? = null
+    private var serverPickerAdapter: ServerPickerAdapter? = null
+    private var serverPickerNoResults: View? = null
+    private var serverPickerRecyclerView: RecyclerView? = null
     private val requestVpnPermission = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (it.resultCode == RESULT_OK) {
             startV2Ray()
@@ -93,22 +101,6 @@ class MainActivity : BaseActivity() {
         }
     }
 
-    // Kept to avoid breaking initGroupTab but it's hidden now
-    private val tabGroupListener = object : TabLayout.OnTabSelectedListener {
-        override fun onTabSelected(tab: TabLayout.Tab?) {
-            val selectId = tab?.tag.toString()
-            if (selectId != mainViewModel.subscriptionId) {
-                mainViewModel.subscriptionIdChanged(selectId)
-            }
-        }
-
-        override fun onTabUnselected(tab: TabLayout.Tab?) {
-        }
-
-        override fun onTabReselected(tab: TabLayout.Tab?) {
-        }
-    }
-
     val mainViewModel: MainViewModel by viewModels()
 
     // register activity result for requesting permission
@@ -133,7 +125,7 @@ class MainActivity : BaseActivity() {
         }
 
         binding.btnSelectServer.setOnClickListener {
-            showServerSelectionDialog()
+            showServerPicker()
         }
 
         binding.btnAdvancedConnectionSettings.setOnClickListener {
@@ -155,6 +147,8 @@ class MainActivity : BaseActivity() {
 
         binding.layoutTest.setOnClickListener {
             if (mainViewModel.isRunning.value == true) {
+                mainViewModel.connectionMessage.value = null
+                updateConnectionStatus(getString(R.string.connection_status_connected))
                 setTestState(getString(R.string.connection_test_testing))
                 mainViewModel.testCurrentServerRealPing()
             }
@@ -174,10 +168,6 @@ class MainActivity : BaseActivity() {
         binding.btnAddTime.setOnClickListener {
             openAd(true)
         }
-
-        binding.recyclerView.setHasFixedSize(true)
-        binding.recyclerView.layoutManager = GridLayoutManager(this, 1)
-        binding.recyclerView.adapter = adapter
 
         // Lock Drawer
         binding.drawerLayout.setDrawerLockMode(androidx.drawerlayout.widget.DrawerLayout.LOCK_MODE_LOCKED_CLOSED)
@@ -295,14 +285,10 @@ class MainActivity : BaseActivity() {
             .show()
     }
 
-    @SuppressLint("NotifyDataSetChanged")
     private fun setupViewModel() {
-        mainViewModel.updateListAction.observe(this) { index ->
-            if (index >= 0) {
-                adapter.notifyItemChanged(index)
-            } else {
-                adapter.notifyDataSetChanged()
-            }
+        mainViewModel.updateListAction.observe(this) {
+            refreshServerPicker()
+            updateActiveProfile()
         }
         mainViewModel.updateTestResultAction.observe(this) { setTestState(it) }
         mainViewModel.connectionMessage.observe(this) { message ->
@@ -314,7 +300,6 @@ class MainActivity : BaseActivity() {
             binding.tvRemainingTime.text = timeStr
         }
         mainViewModel.isRunning.observe(this) { isRunning ->
-            adapter.isRunning = isRunning
             if (isRunning) {
                 // Connected State
                 binding.ivConnectIcon.setImageResource(R.drawable.ic_stop_24dp)
@@ -485,12 +470,208 @@ class MainActivity : BaseActivity() {
         ?.let { MmkvManager.decodeServerConfig(it) }
 
     fun updateActiveProfile() {
-        val selected = MmkvManager.getSelectServer()
-            ?.let { MmkvManager.decodeServerConfig(it)?.remarks }
-            ?.takeIf { it.isNotBlank() }
-            ?: getString(R.string.connection_no_profile)
-        binding.tvActiveProfile.text = getString(R.string.connection_active_profile, selected)
+        val selectedProfile = selectedProfile()
+        binding.tvServerSelectorName.text = selectedProfile?.remarks?.takeIf { it.isNotBlank() }
+            ?: getString(R.string.home_server_no_selection)
+        binding.tvServerSelectorDetails.text = if (selectedProfile == null) {
+            ""
+        } else {
+            getString(
+                R.string.home_server_summary,
+                selectedProfile.getServerAddressAndPort(),
+                selectedProfile.configType.name
+            )
+        }
         refreshAdvancedConnectionSettings()
+    }
+
+    private fun refreshServerPicker() {
+        serverPickerAdapter?.submitProfiles(mainViewModel.serversCache.toList())
+        val isEmpty = serverPickerAdapter?.itemCount == 0
+        serverPickerNoResults?.isVisible = isEmpty
+        serverPickerRecyclerView?.isVisible = isEmpty == false
+    }
+
+    private fun showServerPicker() {
+        if (serverPickerDialog?.isShowing == true) return
+
+        val dialog = BottomSheetDialog(this)
+        val content = layoutInflater.inflate(R.layout.dialog_server_picker, null)
+        val search = content.findViewById<EditText>(R.id.et_server_search)
+        val recyclerView = content.findViewById<RecyclerView>(R.id.recycler_server_picker)
+        val noResults = content.findViewById<View>(R.id.tv_server_picker_no_results)
+        val adapter = ServerPickerAdapter(
+            onSelect = { guid ->
+                selectServer(guid)
+                dialog.dismiss()
+            },
+            onQuickEdit = { guid ->
+                dialog.dismiss()
+                showServerIdentityDialog(guid)
+            },
+            onRename = { guid ->
+                showRenameServerDialog(guid)
+            },
+            onDelete = { guid ->
+                showDeleteServerDialog(guid)
+            }
+        )
+        recyclerView.layoutManager = LinearLayoutManager(this)
+        recyclerView.adapter = adapter
+        adapter.submitProfiles(mainViewModel.serversCache.toList())
+        noResults.isVisible = adapter.itemCount == 0
+        recyclerView.isVisible = adapter.itemCount > 0
+        search.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                adapter.filter(s?.toString().orEmpty())
+                noResults.isVisible = adapter.itemCount == 0
+                recyclerView.isVisible = adapter.itemCount > 0
+            }
+            override fun afterTextChanged(s: android.text.Editable?) = Unit
+        })
+        dialog.setContentView(content)
+        dialog.setOnShowListener {
+            dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
+        }
+        dialog.setOnDismissListener {
+            if (serverPickerDialog === dialog) {
+                serverPickerDialog = null
+                serverPickerAdapter = null
+                serverPickerNoResults = null
+                serverPickerRecyclerView = null
+            }
+        }
+        serverPickerDialog = dialog
+        serverPickerAdapter = adapter
+        serverPickerNoResults = noResults
+        serverPickerRecyclerView = recyclerView
+        dialog.show()
+    }
+
+    private fun selectServer(guid: String) {
+        val previous = MmkvManager.getSelectServer()
+        if (guid == previous) return
+
+        MmkvManager.setSelectServer(guid)
+        updateActiveProfile()
+        if (mainViewModel.isRunning.value == true) {
+            restartSelectedServer(guid)
+        }
+    }
+
+    private fun showServerIdentityDialog(guid: String) {
+        val profile = MmkvManager.decodeServerConfig(guid) ?: return
+        val container = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            val padding = (20 * resources.displayMetrics.density).toInt()
+            setPadding(padding, padding, padding, padding)
+        }
+        val sniInput = EditText(this).apply {
+            hint = getString(R.string.server_picker_sni)
+            setText(profile.sni.orEmpty())
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+        }
+        val hostInput = EditText(this).apply {
+            hint = getString(R.string.server_picker_host)
+            setText(profile.host.orEmpty())
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+        }
+        container.addView(android.widget.TextView(this).apply {
+            setText(R.string.server_picker_sni)
+        })
+        container.addView(sniInput)
+        container.addView(android.widget.TextView(this).apply {
+            setText(R.string.server_picker_host)
+        })
+        container.addView(hostInput)
+
+        AlertDialog.Builder(this)
+            .setTitle(R.string.server_picker_edit_identity)
+            .setView(container)
+            .setPositiveButton(R.string.server_picker_save) { _, _ ->
+                profile.sni = sniInput.text.toString().trim().takeIf { it.isNotEmpty() }
+                profile.host = hostInput.text.toString().trim().takeIf { it.isNotEmpty() }
+                if (saveServerProfile(guid, profile)) {
+                    updateActiveProfile()
+                    restartSelectedServerIfActive(guid)
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun showRenameServerDialog(guid: String) {
+        val profile = MmkvManager.decodeServerConfig(guid) ?: return
+        val input = EditText(this).apply {
+            setText(profile.remarks)
+            hint = getString(R.string.server_picker_rename)
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.server_picker_rename)
+            .setView(input)
+            .setPositiveButton(R.string.server_picker_save) { _, _ ->
+                val newName = input.text.toString().trim()
+                if (newName.isNotEmpty()) {
+                    profile.remarks = newName
+                    if (saveServerProfile(guid, profile)) {
+                        updateActiveProfile()
+                    }
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun showDeleteServerDialog(guid: String) {
+        if (guid == MmkvManager.getSelectServer()) {
+            toast(R.string.toast_action_not_allowed)
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.server_picker_delete)
+            .setMessage(R.string.server_picker_delete_confirmation)
+            .setPositiveButton(R.string.server_picker_delete) { _, _ ->
+                mainViewModel.removeServer(guid)
+                mainViewModel.reloadServerList()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun saveServerProfile(guid: String, profile: ProfileItem): Boolean {
+        try {
+            val savedGuid = MmkvManager.encodeServerConfig(guid, profile)
+            val savedProfile = MmkvManager.decodeServerConfig(savedGuid)
+            if (savedProfile == null ||
+                savedProfile.sni != profile.sni ||
+                savedProfile.host != profile.host ||
+                savedProfile.remarks != profile.remarks
+            ) {
+                toastError(R.string.home_payload_proxy_save_failed)
+                return false
+            }
+            mainViewModel.reloadServerList()
+            return true
+        } catch (e: Exception) {
+            Log.e(AppConfig.TAG, "Failed to save server profile", e)
+            toastError(R.string.home_payload_proxy_save_failed)
+            return false
+        }
+    }
+
+    private fun restartSelectedServerIfActive(guid: String) {
+        if (guid == MmkvManager.getSelectServer() && mainViewModel.isRunning.value == true) {
+            restartSelectedServer(guid)
+        }
+    }
+
+    private fun restartSelectedServer(guid: String) {
+        V2RayServiceManager.stopVService(this)
+        lifecycleScope.launch {
+            delay(500L)
+            V2RayServiceManager.startVService(this@MainActivity, guid)
+        }
     }
 
     private fun refreshAdvancedConnectionSettings() {
@@ -514,26 +695,6 @@ class MainActivity : BaseActivity() {
             savedProxyEndpoint,
             savedCustomPayload
         )
-    }
-
-    private fun showServerSelectionDialog() {
-        val servers = mainViewModel.serversCache
-        if (servers.isEmpty()) {
-            toast(R.string.connection_error_no_profile)
-            return
-        }
-
-        val labels = servers.map { server ->
-            server.profile.remarks.takeIf { it.isNotBlank() }
-                ?: server.profile.getServerAddressAndPort()
-        }
-        AlertDialog.Builder(this)
-            .setTitle(R.string.home_select_server)
-            .setItems(labels.toTypedArray()) { _, which ->
-                adapter.selectServer(servers[which].guid)
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
     }
 
     private fun showAdvancedConnectionSettingsDialog() {
@@ -574,6 +735,32 @@ class MainActivity : BaseActivity() {
             maxLines = 12
             setText(profile.customPayload.orEmpty())
         }
+        val clearPayloadButton = MaterialButton(this).apply {
+            setText(R.string.home_payload_clear)
+            isAllCaps = false
+            setOnClickListener { customPayload.text?.clear() }
+        }
+        val presetGroup = ChipGroup(this).apply {
+            isSingleLine = true
+        }
+        presetGroup.addView(Chip(this).apply {
+            setText(R.string.home_payload_preset_standard_wss)
+            isCheckable = false
+            setOnClickListener {
+                customPayload.setText(R.string.home_payload_template_standard_wss)
+            }
+        })
+        presetGroup.addView(Chip(this).apply {
+            setText(R.string.home_payload_preset_http_connect)
+            isCheckable = false
+            setOnClickListener {
+                customPayload.setText(R.string.home_payload_template_http_connect)
+            }
+        })
+        val presetScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(presetGroup)
+        }
         container.addView(android.widget.TextView(this).apply {
             setText(R.string.server_lab_proxy_endpoint)
         })
@@ -582,6 +769,8 @@ class MainActivity : BaseActivity() {
             setText(R.string.server_lab_custom_payload)
         })
         container.addView(customPayload)
+        container.addView(clearPayloadButton)
+        container.addView(presetScroll)
         container.addView(android.widget.TextView(this).apply {
             setText(R.string.home_payload_proxy_apply_hint)
         })
@@ -659,18 +848,12 @@ class MainActivity : BaseActivity() {
         trafficMonitorJob?.cancel()
         trafficMonitorJob = null
     }
-
-
-    private fun initGroupTab() {
-        // ... (Logic kept if needed, but not used in UI)
-    }
-
     private fun startV2Ray(): Boolean {
         if (MmkvManager.getSelectServer().isNullOrEmpty()) {
             if (mainViewModel.serversCache.isNotEmpty()) {
                 val firstGuid = mainViewModel.serversCache[0].guid
                 MmkvManager.setSelectServer(firstGuid)
-                adapter.notifyDataSetChanged()
+                updateActiveProfile()
             } else {
                 mainViewModel.isLoading.value = false
                 mainViewModel.connectionMessage.value = getString(R.string.connection_error_no_profile)
