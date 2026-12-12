@@ -51,13 +51,14 @@ class SniScannerActivity : BaseActivity() {
     private val mMsgReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
             when (intent?.getIntExtra("key", 0)) {
-                AppConfig.MSG_STATE_RUNNING -> {
-                    // Service started
-                    // Don't auto-ping, just notify connected
+                AppConfig.MSG_STATE_RUNNING, AppConfig.MSG_STATE_START_SUCCESS -> {
                     connectedDeferred?.complete(true)
                 }
-                AppConfig.MSG_STATE_START_FAILURE, AppConfig.MSG_STATE_STOP -> {
-                     connectedDeferred?.complete(false)
+                AppConfig.MSG_STATE_START_FAILURE -> {
+                    connectedDeferred?.complete(false)
+                    intent.getStringExtra("content")?.takeIf { it.isNotBlank() }?.let {
+                        appendLog("Engine start failed: $it")
+                    }
                 }
                 AppConfig.MSG_MEASURE_DELAY_SUCCESS -> {
                     val content = intent.getSerializableExtra("content") as? String
@@ -160,52 +161,30 @@ class SniScannerActivity : BaseActivity() {
         scanJob = lifecycleScope.launch(Dispatchers.Main) {
             appendLog("Starting Scan with ${hosts.size} hosts...")
 
-            val originalAddress = baseProfile.server ?: ""
-            if (baseProfile.sni.isNullOrEmpty()) baseProfile.sni = originalAddress
-            if (baseProfile.host.isNullOrEmpty()) baseProfile.host = originalAddress
-
             for (host in hosts) {
                 if (!isScanning) break
 
-                appendLog("Testing: $host")
+                appendLog("Testing host=$host sni=$host server=${baseProfile.server}:${baseProfile.serverPort}")
                 updateStatus(host, "Preparing...")
                 delay(1000) // Visual Delay
 
-                // Prepare Profile
-                val currentProfile = VlessFmt.parse(configStr)
-                if (currentProfile == null) {
-                    updateStatus(host, "Error: Invalid Profile")
-                    continue
-                }
-                if (currentProfile.sni.isNullOrEmpty()) currentProfile.sni = originalAddress
-                if (currentProfile.host.isNullOrEmpty()) currentProfile.host = originalAddress
-
-                currentProfile.server = host
-                currentProfile.remarks = "SCANNING_TEMP"
+                val currentProfile = SniScannerUtil.profileForHostCandidate(baseProfile, host)
 
                 MmkvManager.encodeServerConfig(tempGuid, currentProfile)
                 MmkvManager.setSelectServer(tempGuid)
 
-                // Ensure stopped
-                if (V2RayServiceManager.isRunning()) {
-                     updateStatus(host, "Stopping previous...")
-                     V2RayServiceManager.stopVService(this@SniScannerActivity)
-                     withContext(Dispatchers.IO) {
-                         var retries = 0
-                         while (V2RayServiceManager.isRunning() && retries < 20) {
-                             delay(100)
-                             retries++
-                         }
-                     }
+                if (!stopScannerEngine(host)) {
+                    appendLog("Could not stop the previous engine; ending scan.")
+                    break
                 }
 
-                // Start
                 updateStatus(host, "Connecting...")
                 connectedDeferred = CompletableDeferred()
-                V2RayServiceManager.startVService(this@SniScannerActivity)
+                if (!V2RayServiceManager.startVService(this@SniScannerActivity)) {
+                    connectedDeferred?.complete(false)
+                }
 
-                // Wait for Connection
-                val isConnected = withTimeoutOrNull(10000) {
+                val isConnected = withTimeoutOrNull(15_000L) {
                     connectedDeferred?.await()
                 }
 
@@ -221,7 +200,7 @@ class SniScannerActivity : BaseActivity() {
                         pingResultDeferred?.await()
                     }
 
-                    if (ping != null && ping > 0) {
+                    if (ping != null && ping >= 0) {
                         updateStatus(host, "Success: ${ping}ms")
                         tvResults.append("$host (${ping}ms)\n")
                     } else {
@@ -234,10 +213,10 @@ class SniScannerActivity : BaseActivity() {
                 // Wait a bit to let user see result
                 delay(1000)
 
-                // Stop
-                updateStatus(host, "Stopping...")
-                V2RayServiceManager.stopVService(this@SniScannerActivity)
-                delay(1000) // Cooldown
+                if (!stopScannerEngine(host)) {
+                    appendLog("Could not stop the test engine; ending scan.")
+                    break
+                }
             }
 
             isScanning = false
@@ -245,6 +224,19 @@ class SniScannerActivity : BaseActivity() {
             tvStatus.text = "Status: Scan Finished."
             appendLog("Scan Finished.")
         }
+    }
+
+    private suspend fun stopScannerEngine(host: String): Boolean {
+        if (!V2RayServiceManager.isRunning()) return true
+
+        updateStatus(host, "Stopping engine...")
+        V2RayServiceManager.stopVService(this)
+        return withTimeoutOrNull(10_000L) {
+            while (V2RayServiceManager.isRunning()) {
+                delay(100L)
+            }
+            true
+        } == true
     }
 
     private fun updateStatus(host: String, status: String) {

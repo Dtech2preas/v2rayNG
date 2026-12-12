@@ -30,16 +30,24 @@
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="Zero-Rate Hosts (One per line)"
+        android:text="Host/SNI candidates (one per line)"
         android:textColor="@color/colorElectricBlue"
         android:textStyle="bold"
+        android:layout_marginBottom="8dp"/>
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Each candidate is tested as both transport Host and TLS SNI. The VLESS server address stays unchanged."
+        android:textColor="@color/colorTextSecondary"
+        android:textSize="12sp"
         android:layout_marginBottom="8dp"/>
 
     <EditText
         android:id="@+id/et_hosts"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:hint="example.com\nzero.rate.site"
+        android:hint="host-one.example\nhost-two.example"
         android:textColor="@color/colorTextPrimary"
         android:textColorHint="@color/colorTextSecondary"
         android:backgroundTint="@color/colorElectricBlue"
