@@ -309,6 +309,7 @@
                     android:orientation="vertical">
 
                     <TextView
+                        android:id="@+id/tv_server_selector_label"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="@string/home_server_selection"
@@ -336,6 +337,15 @@
                         android:maxLines="1"
                         android:textColor="@color/colorTextSecondary"
                         android:textSize="12sp" />
+
+                    <TextView
+                        android:id="@+id/tv_server_runtime_details"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:textColor="@color/colorTextSecondary"
+                        android:textSize="11sp"
+                        android:visibility="gone" />
                 </LinearLayout>
 
                 <TextView

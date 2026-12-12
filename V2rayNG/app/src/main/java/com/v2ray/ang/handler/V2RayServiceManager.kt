@@ -42,9 +42,23 @@ import java.net.Socket
 
 object V2RayServiceManager {
 
+    data class RunningConnectionDetails(
+        val profileName: String,
+        val endpoint: String?,
+        val network: String?,
+        val host: String?,
+        val sni: String?,
+        val path: String?
+    )
+
     private val coreController: CoreController = Libv2ray.newCoreController(CoreCallback())
     private val mMsgReceive = ReceiveMessageHandler()
+    @Volatile
     private var currentConfig: ProfileItem? = null
+    @Volatile
+    private var runningConnectionDetails: RunningConnectionDetails? = null
+    @Volatile
+    private var stopLoopJob: Job? = null
     var startTime: Long = 0
     private var timeMonitorJob: Job? = null
     private var networkRestartJob: Job? = null
@@ -91,11 +105,20 @@ object V2RayServiceManager {
         MessageUtil.sendMsg2Service(context, AppConfig.MSG_STATE_STOP, "")
     }
 
+    fun restartVService(context: Context) {
+        MessageUtil.sendMsg2Service(context, AppConfig.MSG_STATE_RESTART, "")
+    }
+
     /**
      * Checks if the V2Ray service is running.
      * @return True if the service is running, false otherwise.
      */
     fun isRunning() = coreController.isRunning
+
+    fun getRunningProfile(): ProfileItem? = currentConfig.takeIf { coreController.isRunning }
+
+    fun getRunningConnectionDetails(): RunningConnectionDetails? =
+        runningConnectionDetails.takeIf { coreController.isRunning }
 
     /**
      * Gets the name of the currently running server.
@@ -199,8 +222,6 @@ object V2RayServiceManager {
             return reportStartFailure(service, R.string.connection_error_generic)
         }
 
-        currentConfig = config
-
         try {
             if (MmkvManager.decodeSettingsBool(AppConfig.PREF_VERBOSE_DEBUG_LOGGING, false)) {
                 logSanitizedOutbounds(result.content)
@@ -225,6 +246,10 @@ object V2RayServiceManager {
             stopCoreLoop()
             return reportStartFailure(service, R.string.connection_error_core)
         }
+
+        val activeConfig = ProxyPayload.toWebSocketProfile(config) ?: config
+        currentConfig = activeConfig
+        runningConnectionDetails = buildRunningConnectionDetails(activeConfig, result.content)
 
         try {
             MessageUtil.sendMsg2UI(service, AppConfig.MSG_STATE_START_SUCCESS, "")
@@ -307,6 +332,60 @@ object V2RayServiceManager {
         }
     }
 
+    private fun buildRunningConnectionDetails(profile: ProfileItem, config: String): RunningConnectionDetails {
+        val root = try {
+            JSONObject(config)
+        } catch (e: JSONException) {
+            Log.w(AppConfig.TAG, "Unable to parse active config for runtime details", e)
+            return RunningConnectionDetails(profile.remarks, null, null, null, null, null)
+        }
+        val outbound = root.optJSONArray("outbounds")?.optJSONObject(0)
+        val settings = outbound?.optJSONObject("settings")
+        val vnext = settings?.optJSONArray("vnext")?.optJSONObject(0)
+        val server = settings?.optJSONArray("servers")?.optJSONObject(0)
+        val endpointHost = vnext?.optString("address")?.takeIf { it.isNotBlank() }
+            ?: server?.optString("address")?.takeIf { it.isNotBlank() }
+        val endpointPort = when {
+            vnext?.has("port") == true -> vnext.optInt("port").toString()
+            server?.has("port") == true -> server.optInt("port").toString()
+            else -> null
+        }
+        val streamSettings = outbound?.optJSONObject("streamSettings")
+        val wsSettings = streamSettings?.optJSONObject("wsSettings")
+            ?: streamSettings?.optJSONObject("httpupgradeSettings")
+            ?: streamSettings?.optJSONObject("xhttpSettings")
+        val httpSettings = streamSettings?.optJSONObject("httpSettings")
+        val tcpHeaders = streamSettings?.optJSONObject("tcpSettings")
+            ?.optJSONObject("header")
+            ?.optJSONObject("request")
+            ?.optJSONObject("headers")
+        val grpcSettings = streamSettings?.optJSONObject("grpcSettings")
+        val kcpSettings = streamSettings?.optJSONObject("kcpSettings")
+        val tlsSettings = streamSettings?.optJSONObject("tlsSettings")
+            ?: streamSettings?.optJSONObject("realitySettings")
+
+        return RunningConnectionDetails(
+            profileName = profile.remarks,
+            endpoint = if (endpointHost != null && endpointPort != null) "$endpointHost:$endpointPort" else null,
+            network = streamSettings?.optString("network")?.takeIf { it.isNotBlank() },
+            host = wsSettings?.optString("host")?.takeIf { it.isNotBlank() }
+                ?: httpSettings?.optJSONArray("host")?.optString(0)?.takeIf { it.isNotBlank() }
+                ?: tcpHeaders?.optJSONArray("Host")?.optString(0)?.takeIf { it.isNotBlank() }
+                ?: grpcSettings?.optString("authority")?.takeIf { it.isNotBlank() }
+                ?: kcpSettings?.optJSONObject("header")?.optString("domain")?.takeIf { it.isNotBlank() },
+            sni = tlsSettings?.optString("serverName")?.takeIf { it.isNotBlank() },
+            path = wsSettings?.optString("path")?.takeIf { it.isNotBlank() }
+                ?: httpSettings?.optString("path")?.takeIf { it.isNotBlank() }
+                ?: streamSettings?.optJSONObject("tcpSettings")
+                    ?.optJSONObject("header")
+                    ?.optJSONObject("request")
+                    ?.optJSONArray("path")
+                    ?.optString(0)
+                    ?.takeIf { it.isNotBlank() }
+                ?: grpcSettings?.optString("serviceName")?.takeIf { it.isNotBlank() }
+        )
+    }
+
     /**
      * Stops the V2Ray core service.
      * Unregisters broadcast receivers, stops notifications, and shuts down plugins.
@@ -317,18 +396,36 @@ object V2RayServiceManager {
         val service = getService() ?: return false
 
         timeMonitorJob?.cancel()
-
         if (coreController.isRunning) {
-            CoroutineScope(Dispatchers.IO).launch {
-                try {
-                    coreController.stopLoop()
-                } catch (e: Exception) {
-                    Log.e(AppConfig.TAG, "Failed to stop V2Ray loop", e)
+            if (stopLoopJob?.isActive != true) {
+                stopLoopJob = CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        coreController.stopLoop()
+                    } catch (e: Exception) {
+                        Log.e(AppConfig.TAG, "Failed to stop V2Ray loop", e)
+                    } finally {
+                        val stopped = withTimeoutOrNull(5_000L) {
+                            while (coreController.isRunning) {
+                                delay(50L)
+                            }
+                            true
+                        } == true
+                        if (stopped) {
+                            currentConfig = null
+                            runningConnectionDetails = null
+                            MessageUtil.sendMsg2UI(service, AppConfig.MSG_STATE_STOP_SUCCESS, "")
+                        } else {
+                            Log.e(AppConfig.TAG, "Xray core still reports running after stopLoop")
+                        }
+                    }
                 }
             }
+        } else {
+            currentConfig = null
+            runningConnectionDetails = null
+            MessageUtil.sendMsg2UI(service, AppConfig.MSG_STATE_STOP_SUCCESS, "")
         }
 
-        MessageUtil.sendMsg2UI(service, AppConfig.MSG_STATE_STOP_SUCCESS, "")
         NotificationManager.cancelNotification()
         startTime = 0
 
@@ -383,8 +480,10 @@ object V2RayServiceManager {
             }
 
             val result = if (time >= 0) {
+                MessageUtil.sendMsg2UI(service, AppConfig.MSG_CONNECTION_PROBE_RESULT, true)
                 service.getString(R.string.connection_test_available, time)
             } else {
+                MessageUtil.sendMsg2UI(service, AppConfig.MSG_CONNECTION_PROBE_RESULT, false)
                 val hintResource = ConnectionDiagnostics.hintResource(errorMessage)
                 if (hintResource != null) {
                     MessageUtil.sendMsg2UI(
@@ -504,11 +603,18 @@ object V2RayServiceManager {
 
                 AppConfig.MSG_STATE_RESTART -> {
                     Log.i(AppConfig.TAG, "Restart Service")
-                    val context = serviceControl.getService().applicationContext
+                    val service = serviceControl.getService()
+                    val context = service.applicationContext
                     networkRestartJob?.cancel()
+                    MessageUtil.sendMsg2UI(
+                        service,
+                        AppConfig.MSG_STATE_RESTART,
+                        service.getString(R.string.connection_reconnecting)
+                    )
                     networkRestartJob = CoroutineScope(Dispatchers.Main).launch {
                         serviceControl.stopService()
-                        val stopped = withTimeoutOrNull(5_000L) {
+                        val stopped = withTimeoutOrNull(10_000L) {
+                            stopLoopJob?.join()
                             while (coreController.isRunning) {
                                 delay(100L)
                             }
@@ -516,6 +622,13 @@ object V2RayServiceManager {
                         } == true
                         if (stopped) {
                             startVService(context)
+                        } else if (coreController.isRunning) {
+                            MessageUtil.sendMsg2UI(context, AppConfig.MSG_STATE_RUNNING, "")
+                            MessageUtil.sendMsg2UI(
+                                context,
+                                AppConfig.MSG_CONNECTION_DIAGNOSTIC_HINT,
+                                context.getString(R.string.connection_error_restart_timeout)
+                            )
                         } else {
                             reportStartFailure(context, R.string.connection_error_core)
                         }

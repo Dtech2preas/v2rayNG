@@ -20,7 +20,14 @@
     <string name="home_action_import">Import</string>
     <string name="home_action_scan">Scanner</string>
     <string name="home_action_ping">Ping test</string>
-    <string name="home_server_selection">SELECTED SERVER</string>
+    <string name="home_server_selection">Selected server</string>
+    <string name="home_engine_profile">Engine is using</string>
+    <string name="home_engine_details">Engine config: %1$s</string>
+    <string name="home_engine_endpoint">Server %1$s</string>
+    <string name="home_engine_transport">Transport %1$s</string>
+    <string name="home_engine_host">Host %1$s</string>
+    <string name="home_engine_sni">TLS SNI %1$s</string>
+    <string name="home_engine_path">Path %1$s</string>
     <string name="home_server_choose">Change</string>
     <string name="home_server_no_selection">Choose a server to connect</string>
     <string name="server_picker_title">Choose a server</string>
@@ -55,6 +62,10 @@
     <string name="home_select_server">Choose server</string>
     <string name="home_edit_server_config">Edit server config</string>
     <string name="connection_status_connected">Connected</string>
+    <string name="connection_status_engine_running">Engine running · tap to test reachability</string>
+    <string name="connection_status_probe_success">Engine running · last internet test passed</string>
+    <string name="connection_status_probe_failure">Engine running · last internet test failed</string>
+    <string name="connection_error_restart_timeout">Restart timed out; the previous engine may still be running.</string>
     <string name="app_tile_first_use">First use of this feature, please use the app to add server</string>
     <string name="navigation_drawer_open">Open navigation drawer</string>
     <string name="navigation_drawer_close">Close navigation drawer</string>

@@ -153,6 +153,7 @@ object AppConfig {
     const val MSG_MEASURE_DELAY = 6
     const val MSG_MEASURE_DELAY_SUCCESS = 61
     const val MSG_CONNECTION_DIAGNOSTIC_HINT = 62
+    const val MSG_CONNECTION_PROBE_RESULT = 63
     const val MSG_MEASURE_CONFIG = 7
     const val MSG_MEASURE_CONFIG_SUCCESS = 71
     const val MSG_MEASURE_CONFIG_CANCEL = 72

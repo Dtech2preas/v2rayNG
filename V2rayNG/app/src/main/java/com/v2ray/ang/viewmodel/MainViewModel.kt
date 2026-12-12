@@ -49,6 +49,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val universalUpdateStatus by lazy { MutableLiveData<String>() }
     val remainingTime by lazy { MutableLiveData<String>() }
     val connectionMessage by lazy { MutableLiveData<String?>() }
+    val connectionProbeResult by lazy { MutableLiveData<Boolean?>() }
     private val tcpingTestScope by lazy { CoroutineScope(Dispatchers.IO) }
     private var timePollJob: Job? = null
     private var isRestarting = false
@@ -468,11 +469,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 AppConfig.MSG_STATE_RUNNING -> {
                     isRestarting = false
                     connectionMessage.value = null
+                    connectionProbeResult.value = null
                     isRunning.value = true
                     isLoading.value = false
                 }
 
                 AppConfig.MSG_STATE_NOT_RUNNING -> {
+                    connectionProbeResult.value = null
                     isRunning.value = false
                     if (!isRestarting) {
                         isLoading.value = false
@@ -484,6 +487,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     getApplication<AngApplication>().toastSuccess(R.string.toast_services_success)
                     isRestarting = false
                     connectionMessage.value = null
+                    connectionProbeResult.value = null
                     isRunning.value = true
                     isLoading.value = false
                 }
@@ -496,6 +500,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     isLoading.value = false
                     isRestarting = false
                     connectionMessage.value = message
+                    connectionProbeResult.value = null
                     getApplication<AngApplication>().toastError(message)
                 }
 
@@ -504,9 +509,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     isLoading.value = true
                     connectionMessage.value = intent.getStringExtra("content")
                         ?: getApplication<AngApplication>().getString(R.string.connection_reconnecting)
+                    connectionProbeResult.value = null
                 }
 
                 AppConfig.MSG_STATE_STOP_SUCCESS -> {
+                    connectionProbeResult.value = null
                     isRunning.value = false
                     if (!isRestarting) {
                         isLoading.value = false
@@ -520,6 +527,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 AppConfig.MSG_CONNECTION_DIAGNOSTIC_HINT -> {
                     connectionMessage.value = intent.getStringExtra("content")
+                }
+
+                AppConfig.MSG_CONNECTION_PROBE_RESULT -> {
+                    connectionProbeResult.value = intent.getBooleanExtra("content", false)
                 }
 
                 AppConfig.MSG_MEASURE_CONFIG_SUCCESS -> {

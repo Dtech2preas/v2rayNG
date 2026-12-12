@@ -2,6 +2,7 @@ package com.v2ray.ang
 
 import com.v2ray.ang.dto.EConfigType
 import com.v2ray.ang.dto.ProfileItem
+import com.v2ray.ang.fmt.VlessFmt
 import com.v2ray.ang.handler.V2rayConfigManager
 import com.v2ray.ang.handler.decodeServerConfigJson
 import com.v2ray.ang.dto.V2rayConfig.OutboundBean.StreamSettingsBean
@@ -121,6 +122,25 @@ class ProxyPayloadTest {
         assertEquals("origin-sni.example", streamSettings.tlsSettings?.serverName)
         assertEquals("websocket.example", streamSettings.wsSettings?.host)
         assertFalse(streamSettings.wsSettings?.headers?.keys?.any { it.equals("Host", true) } == true)
+    }
+
+    @Test
+    fun generatedOutboundUsesEditedWebSocketHostAndTlsSni() {
+        val profile = ProfileItem.create(EConfigType.VLESS).apply {
+            server = "server.example"
+            serverPort = "443"
+            network = "ws"
+            security = "tls"
+            host = "edited-websocket.example"
+            sni = "edited-sni.example"
+            path = "/edited-path"
+        }
+
+        val outbound = VlessFmt.toOutbound(profile)!!
+
+        assertEquals("edited-websocket.example", outbound.streamSettings?.wsSettings?.host)
+        assertEquals("edited-sni.example", outbound.streamSettings?.tlsSettings?.serverName)
+        assertEquals("/edited-path", outbound.streamSettings?.wsSettings?.path)
     }
 
     @Test

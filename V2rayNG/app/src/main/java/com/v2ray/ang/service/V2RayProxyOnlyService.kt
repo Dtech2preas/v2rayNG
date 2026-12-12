@@ -13,6 +13,8 @@ import com.v2ray.ang.util.MyContextWrapper
 import java.lang.ref.SoftReference
 
 class V2RayProxyOnlyService : Service(), ServiceControl {
+    private var stopRequested = false
+
     /**
      * Initializes the service.
      */
@@ -42,7 +44,9 @@ class V2RayProxyOnlyService : Service(), ServiceControl {
      */
     override fun onDestroy() {
         super.onDestroy()
-        V2RayServiceManager.stopCoreLoop()
+        if (!stopRequested) {
+            V2RayServiceManager.stopCoreLoop()
+        }
     }
 
     /**
@@ -64,6 +68,8 @@ class V2RayProxyOnlyService : Service(), ServiceControl {
      * Stops the service.
      */
     override fun stopService() {
+        stopRequested = true
+        V2RayServiceManager.stopCoreLoop()
         stopSelf()
     }
 
