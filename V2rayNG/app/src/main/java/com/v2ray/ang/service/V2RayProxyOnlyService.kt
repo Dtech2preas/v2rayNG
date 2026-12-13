@@ -32,10 +32,12 @@ class V2RayProxyOnlyService : Service(), ServiceControl {
      */
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         NotificationManager.showNotification(null)
+        V2RayServiceManager.markConnecting(this)
         if (!V2RayServiceManager.startCoreLoop()) {
             stopSelf(startId)
             return START_NOT_STICKY
         }
+        startService()
         return START_STICKY
     }
 
@@ -61,7 +63,7 @@ class V2RayProxyOnlyService : Service(), ServiceControl {
      * Starts the service.
      */
     override fun startService() {
-        // do nothing
+        V2RayServiceManager.markConnected(this)
     }
 
     /**

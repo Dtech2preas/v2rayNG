@@ -143,6 +143,7 @@ object AppConfig {
     const val MSG_REGISTER_CLIENT = 1
     const val MSG_STATE_RUNNING = 11
     const val MSG_STATE_NOT_RUNNING = 12
+    const val MSG_STATE_CONNECTING = 13
     const val MSG_UNREGISTER_CLIENT = 2
     const val MSG_STATE_START = 3
     const val MSG_STATE_START_SUCCESS = 31
@@ -154,6 +155,8 @@ object AppConfig {
     const val MSG_MEASURE_DELAY_SUCCESS = 61
     const val MSG_CONNECTION_DIAGNOSTIC_HINT = 62
     const val MSG_CONNECTION_PROBE_RESULT = 63
+    const val MSG_TRAFFIC_STATS = 64
+    const val MSG_UI_VISIBILITY = 65
     const val MSG_MEASURE_CONFIG = 7
     const val MSG_MEASURE_CONFIG_SUCCESS = 71
     const val MSG_MEASURE_CONFIG_CANCEL = 72

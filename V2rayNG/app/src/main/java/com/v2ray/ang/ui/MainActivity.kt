@@ -14,7 +14,6 @@ import android.util.Log
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
-import android.view.animation.AlphaAnimation
 import android.view.animation.Animation
 import android.view.animation.ScaleAnimation
 import android.widget.EditText
@@ -41,6 +40,7 @@ import com.v2ray.ang.AppConfig
 import com.v2ray.ang.AppConfig.VPN
 import com.v2ray.ang.R
 import com.v2ray.ang.databinding.ActivityMainBinding
+import com.v2ray.ang.dto.ConnectionState
 import com.v2ray.ang.dto.EConfigType
 import com.v2ray.ang.dto.ProfileItem
 import com.v2ray.ang.extension.toast
@@ -48,10 +48,8 @@ import com.v2ray.ang.extension.toastError
 import com.v2ray.ang.extension.toastSuccess
 import com.v2ray.ang.handler.AngConfigManager
 import com.v2ray.ang.handler.MmkvManager
-import com.v2ray.ang.handler.NotificationManager
 import com.v2ray.ang.handler.V2RayServiceManager
 import com.v2ray.ang.util.ProxyPayload
-import com.v2ray.ang.util.TrafficRate
 import com.v2ray.ang.util.Utils
 import com.v2ray.ang.viewmodel.MainViewModel
 import kotlinx.coroutines.Dispatchers
@@ -75,13 +73,11 @@ class MainActivity : BaseActivity() {
         if (it.resultCode == RESULT_OK) {
             startV2Ray()
         } else {
-            mainViewModel.isLoading.value = false
-            mainViewModel.connectionMessage.value = getString(R.string.connection_error_permission)
+            mainViewModel.cancelConnecting(getString(R.string.connection_error_permission))
         }
     }
 
-    // Traffic monitor job
-    private var trafficMonitorJob: Job? = null
+    // Engine state monitor job
     private var engineStateMonitorJob: Job? = null
 
     // Ad Logic
@@ -147,7 +143,7 @@ class MainActivity : BaseActivity() {
         }
 
         binding.layoutTest.setOnClickListener {
-            if (V2RayServiceManager.isRunning()) {
+            if (V2RayServiceManager.isEngineRunning(this)) {
                 mainViewModel.connectionProbeResult.value = null
                 mainViewModel.connectionMessage.value = null
                 updateConnectionStatus(getString(R.string.connection_status_engine_running))
@@ -222,10 +218,7 @@ class MainActivity : BaseActivity() {
 
     override fun onStart() {
         super.onStart()
-        NotificationManager.setMainActivityVisible(true, selectedProfile())
-        if (mainViewModel.isRunning.value == true) {
-            startTrafficMonitor()
-        }
+        mainViewModel.setUiVisible(true)
         engineStateMonitorJob?.cancel()
         engineStateMonitorJob = lifecycleScope.launch {
             while (isActive) {
@@ -238,38 +231,37 @@ class MainActivity : BaseActivity() {
     override fun onStop() {
         engineStateMonitorJob?.cancel()
         engineStateMonitorJob = null
-        stopTrafficMonitor()
-        NotificationManager.setMainActivityVisible(false, selectedProfile())
+        mainViewModel.setUiVisible(false)
         super.onStop()
     }
 
     private fun handleConnectClick() {
-        val engineRunning = V2RayServiceManager.isRunning()
-        if (engineRunning) {
-            if (mainViewModel.isRunning.value != true) {
+        val snapshot = V2RayServiceManager.resolveRuntimeSnapshot(this)
+        when (snapshot.state) {
+            ConnectionState.CONNECTED -> {
                 mainViewModel.synchronizeEngineState()
-                return
+                mainViewModel.connectionMessage.value = null
+                V2RayServiceManager.stopVService(this)
             }
-            mainViewModel.connectionMessage.value = null
-            mainViewModel.isLoading.value = false
-            V2RayServiceManager.stopVService(this)
-            return
-        }
-
-        if (mainViewModel.isRunning.value != false) {
-            mainViewModel.isRunning.value = false
-        }
-        mainViewModel.connectionMessage.value = null
-        mainViewModel.isLoading.value = true
-        if ((MmkvManager.decodeSettingsString(AppConfig.PREF_MODE) ?: VPN) == VPN) {
-            val intent = VpnService.prepare(this)
-            if (intent == null) {
-                startV2Ray()
-            } else {
-                requestVpnPermission.launch(intent)
+            ConnectionState.CONNECTING -> {
+                mainViewModel.synchronizeEngineState()
             }
-        } else {
-            startV2Ray()
+            ConnectionState.DISCONNECTED -> {
+                if (mainViewModel.connectionState.value == ConnectionState.CONNECTING) {
+                    return
+                }
+                mainViewModel.beginConnecting()
+                if ((MmkvManager.decodeSettingsString(AppConfig.PREF_MODE) ?: VPN) == VPN) {
+                    val intent = VpnService.prepare(this)
+                    if (intent == null) {
+                        startV2Ray()
+                    } else {
+                        requestVpnPermission.launch(intent)
+                    }
+                } else {
+                    startV2Ray()
+                }
+            }
         }
     }
 
@@ -311,7 +303,7 @@ class MainActivity : BaseActivity() {
         }
         mainViewModel.updateTestResultAction.observe(this) { setTestState(it) }
         mainViewModel.connectionProbeResult.observe(this) { result ->
-            if (mainViewModel.isRunning.value == true && result != null) {
+            if (mainViewModel.connectionState.value == ConnectionState.CONNECTED && result != null) {
                 val status = when {
                     result -> R.string.connection_status_probe_success
                     mainViewModel.connectionMessage.value.isNullOrBlank() ->
@@ -324,93 +316,28 @@ class MainActivity : BaseActivity() {
         mainViewModel.connectionMessage.observe(this) { message ->
             if (!message.isNullOrBlank()) {
                 updateConnectionStatus(message)
+            } else {
+                val fallback = when (mainViewModel.connectionState.value) {
+                    ConnectionState.CONNECTED -> getString(R.string.connection_status_engine_running)
+                    ConnectionState.CONNECTING -> getString(R.string.connection_connecting)
+                    else -> getString(R.string.connection_not_connected)
+                }
+                updateConnectionStatus(fallback)
             }
         }
         mainViewModel.remainingTime.observe(this) { timeStr ->
             binding.tvRemainingTime.text = timeStr
         }
-        mainViewModel.isRunning.observe(this) { isRunning ->
-            if (isRunning) {
-                // Connected State
-                binding.ivConnectIcon.setImageResource(R.drawable.ic_stop_24dp)
-                binding.viewPulse.visibility = View.VISIBLE
-                binding.viewPulse.startAnimation(pulseAnimation)
-
-                // Timer Logic
-                if (V2RayServiceManager.startTime > 0) {
-                    binding.chronometer.base = V2RayServiceManager.startTime
-                } else {
-                    binding.chronometer.base = SystemClock.elapsedRealtime()
-                }
-                binding.chronometer.start()
-
-                updateActiveProfile()
-                updateConnectionStatus(getString(R.string.connection_status_engine_running))
-                binding.layoutTest.isFocusable = true
-                startTrafficMonitor()
-                mainViewModel.testCurrentServerRealPing()
-
-                // Auto Open Ad on Connect
-                // We use a flag or check if we just transitioned?
-                // Since this runs on observation, we need to be careful not to spam.
-                // But V2RayServiceManager.startTime > 0 implies fresh connection?
-                // A better way is to use a dedicated flag in ViewModel, but for now:
-                // If it's running and we just started, we can open.
-                // But the user might rotate screen.
-                // Let's rely on V2RayServiceManager to send a message or just open here if not already opened?
-                // Simpler: Just open it. To avoid rotation re-open, we can check if service startTime is very recent?
-                // Or just use a static/member flag "hasShownAdForSession".
-                if (!hasShownAdForSession) {
-                     hasShownAdForSession = true
-                     openAd(false)
-                }
-
-            } else {
-                hasShownAdForSession = false
-                // Disconnected State
-                binding.ivConnectIcon.setImageResource(R.drawable.ic_power_24dp)
-                binding.viewPulse.clearAnimation()
-                binding.viewPulse.visibility = View.INVISIBLE
-
-                // Timer Logic
-                binding.chronometer.stop()
-                binding.chronometer.base = SystemClock.elapsedRealtime()
-
-                if (mainViewModel.isLoading.value == true) {
-                    updateConnectionStatus(
-                        mainViewModel.connectionMessage.value
-                            ?: getString(R.string.connection_connecting)
-                    )
-                } else {
-                    updateConnectionStatus(
-                        mainViewModel.connectionMessage.value
-                            ?: getString(R.string.connection_not_connected)
-                    )
-                }
-                binding.layoutTest.isFocusable = false
-                stopTrafficMonitor()
-                binding.tvUploadSpeed.text = getSpeedString(0)
-                binding.tvDownloadSpeed.text = getSpeedString(0)
-                updateActiveProfile()
+        mainViewModel.sessionStartTime.observe(this) { startTime ->
+            if (mainViewModel.connectionState.value == ConnectionState.CONNECTED && startTime > 0L) {
+                binding.chronometer.base = startTime
             }
         }
-        mainViewModel.isLoading.observe(this) { isLoading ->
-            binding.btnConnectContainer.isEnabled = !isLoading
-            if (isLoading) {
-                updateConnectionStatus(
-                    mainViewModel.connectionMessage.value
-                        ?: getString(R.string.connection_connecting)
-                )
-                binding.viewPulse.visibility = View.VISIBLE
-                binding.viewPulse.startAnimation(pulseAnimation)
-            } else if (mainViewModel.isRunning.value == false) {
-                updateConnectionStatus(
-                    mainViewModel.connectionMessage.value
-                        ?: getString(R.string.connection_not_connected)
-                )
-                binding.viewPulse.clearAnimation()
-                binding.viewPulse.visibility = View.INVISIBLE
-            }
+        mainViewModel.trafficSpeed.observe(this) { (uploadRate, downloadRate) ->
+            updateTrafficUI(uploadRate, downloadRate)
+        }
+        mainViewModel.connectionState.observe(this) { state ->
+            renderConnectionState(state)
         }
         mainViewModel.universalUpdateStatus.observe(this) { status ->
             if (status.isNullOrEmpty()) {
@@ -424,45 +351,79 @@ class MainActivity : BaseActivity() {
         mainViewModel.initAssets(assets)
     }
 
-    private fun startTrafficMonitor() {
-        if (trafficMonitorJob?.isActive == true) return
-
-        trafficMonitorJob?.cancel()
-        trafficMonitorJob = lifecycleScope.launch(Dispatchers.IO) {
-            var lastSampleTime = SystemClock.elapsedRealtime()
-            var hasBaseline = false
-            while (isActive) {
-                val uploadedBytes = queryTrafficBytes(AppConfig.UPLINK)
-                val downloadedBytes = queryTrafficBytes(AppConfig.DOWNLINK)
-                val sampleTime = SystemClock.elapsedRealtime()
-                val elapsedMillis = (sampleTime - lastSampleTime).coerceAtLeast(1L)
-                lastSampleTime = sampleTime
-
-                withContext(Dispatchers.Main) {
-                    // The handoff sample may span longer than the UI polling interval.
-                    val uploadRate = if (hasBaseline) {
-                        TrafficRate.bytesPerSecond(uploadedBytes, elapsedMillis)
-                    } else {
-                        0L
-                    }
-                    val downloadRate = if (hasBaseline) {
-                        TrafficRate.bytesPerSecond(downloadedBytes, elapsedMillis)
-                    } else {
-                        0L
-                    }
-                    updateTrafficUI(uploadRate, downloadRate)
+    private fun renderConnectionState(state: ConnectionState) {
+        when (state) {
+            ConnectionState.CONNECTED -> {
+                binding.btnConnectContainer.isEnabled = true
+                binding.btnConnectContainer.setBackgroundResource(R.drawable.bg_connect_button_connected)
+                binding.ivConnectIcon.setImageResource(R.drawable.ic_stop_24dp)
+                binding.viewPulse.setBackgroundResource(R.drawable.ic_pulse_connected)
+                binding.viewPulse.visibility = View.VISIBLE
+                if (binding.viewPulse.animation == null) {
+                    binding.viewPulse.startAnimation(pulseAnimation)
                 }
-                hasBaseline = true
-                delay(1_000L)
-            }
-        }
-    }
 
-    private fun queryTrafficBytes(direction: String): Long {
-        val tags = selectedProfile()?.getAllOutboundTags().orEmpty()
-            .filterNot { it == AppConfig.TAG_BLOCKED }
-        return tags.sumOf { tag ->
-            V2RayServiceManager.queryStats(tag, direction).coerceAtLeast(0L)
+                val startTime = mainViewModel.sessionStartTime.value ?: 0L
+                binding.chronometer.base = if (startTime > 0L) {
+                    startTime
+                } else {
+                    SystemClock.elapsedRealtime()
+                }
+                binding.chronometer.start()
+
+                updateActiveProfile()
+                updateConnectionStatus(
+                    mainViewModel.connectionMessage.value?.takeIf { it.isNotBlank() }
+                        ?: getString(R.string.connection_status_engine_running)
+                )
+                binding.layoutTest.isFocusable = true
+                mainViewModel.testCurrentServerRealPing()
+
+                if (!hasShownAdForSession) {
+                    hasShownAdForSession = true
+                    openAd(false)
+                }
+            }
+
+            ConnectionState.CONNECTING -> {
+                binding.btnConnectContainer.isEnabled = false
+                binding.btnConnectContainer.setBackgroundResource(R.drawable.bg_connect_button)
+                binding.ivConnectIcon.setImageResource(R.drawable.ic_power_24dp)
+                binding.viewPulse.setBackgroundResource(R.drawable.ic_pulse)
+                binding.viewPulse.visibility = View.VISIBLE
+                if (binding.viewPulse.animation == null) {
+                    binding.viewPulse.startAnimation(pulseAnimation)
+                }
+
+                binding.chronometer.stop()
+                binding.chronometer.base = SystemClock.elapsedRealtime()
+                binding.layoutTest.isFocusable = false
+                updateTrafficUI(0L, 0L)
+                updateConnectionStatus(
+                    mainViewModel.connectionMessage.value?.takeIf { it.isNotBlank() }
+                        ?: getString(R.string.connection_connecting)
+                )
+                updateActiveProfile()
+            }
+
+            ConnectionState.DISCONNECTED -> {
+                hasShownAdForSession = false
+                binding.btnConnectContainer.isEnabled = true
+                binding.btnConnectContainer.setBackgroundResource(R.drawable.bg_connect_button)
+                binding.ivConnectIcon.setImageResource(R.drawable.ic_power_24dp)
+                binding.viewPulse.clearAnimation()
+                binding.viewPulse.visibility = View.INVISIBLE
+
+                binding.chronometer.stop()
+                binding.chronometer.base = SystemClock.elapsedRealtime()
+                binding.layoutTest.isFocusable = false
+                updateTrafficUI(0L, 0L)
+                updateConnectionStatus(
+                    mainViewModel.connectionMessage.value?.takeIf { it.isNotBlank() }
+                        ?: getString(R.string.connection_not_connected)
+                )
+                updateActiveProfile()
+            }
         }
     }
 
@@ -487,9 +448,9 @@ class MainActivity : BaseActivity() {
 
     private fun updateConnectionStatus(message: String) {
         binding.tvConnectionStatus.text = message
-        val colorResource = when {
-            mainViewModel.isRunning.value == true -> R.color.colorPing
-            mainViewModel.isLoading.value == true -> R.color.colorBlueBright
+        val colorResource = when (mainViewModel.connectionState.value) {
+            ConnectionState.CONNECTED -> R.color.colorPing
+            ConnectionState.CONNECTING -> R.color.colorBlueBright
             else -> R.color.colorTextSecondary
         }
         binding.viewConnectionIndicator.backgroundTintList =
@@ -500,8 +461,10 @@ class MainActivity : BaseActivity() {
         ?.let { MmkvManager.decodeServerConfig(it) }
 
     fun updateActiveProfile() {
-        val runtime = V2RayServiceManager.getRunningConnectionDetails()
-        val displayProfile = V2RayServiceManager.getRunningProfile() ?: selectedProfile()
+        val snapshot = V2RayServiceManager.resolveRuntimeSnapshot(this)
+        val runtime = snapshot.details.takeIf { snapshot.state == ConnectionState.CONNECTED }
+        val displayProfile = snapshot.profile.takeIf { snapshot.state == ConnectionState.CONNECTED }
+            ?: selectedProfile()
         binding.tvServerSelectorLabel.setText(
             if (runtime == null) R.string.home_server_selection else R.string.home_engine_profile
         )
@@ -605,7 +568,7 @@ class MainActivity : BaseActivity() {
 
         MmkvManager.setSelectServer(guid)
         updateActiveProfile()
-        if (V2RayServiceManager.isRunning()) {
+        if (V2RayServiceManager.isEngineRunning(this)) {
             restartSelectedServer(guid)
         }
     }
@@ -711,15 +674,14 @@ class MainActivity : BaseActivity() {
     }
 
     private fun restartSelectedServerIfActive(guid: String) {
-        if (guid == MmkvManager.getSelectServer() && V2RayServiceManager.isRunning()) {
+        if (guid == MmkvManager.getSelectServer() && V2RayServiceManager.isEngineRunning(this)) {
             restartSelectedServer(guid)
         }
     }
 
     private fun restartSelectedServer(guid: String) {
         if (guid != MmkvManager.getSelectServer()) return
-        mainViewModel.isLoading.value = true
-        mainViewModel.connectionMessage.value = getString(R.string.connection_reconnecting)
+        mainViewModel.beginReconnecting(getString(R.string.connection_reconnecting))
         V2RayServiceManager.restartVService(this)
     }
 
@@ -893,10 +855,6 @@ class MainActivity : BaseActivity() {
         return true
     }
 
-    private fun stopTrafficMonitor() {
-        trafficMonitorJob?.cancel()
-        trafficMonitorJob = null
-    }
     private fun startV2Ray(): Boolean {
         if (MmkvManager.getSelectServer().isNullOrEmpty()) {
             if (mainViewModel.serversCache.isNotEmpty()) {
@@ -904,8 +862,7 @@ class MainActivity : BaseActivity() {
                 MmkvManager.setSelectServer(firstGuid)
                 updateActiveProfile()
             } else {
-                mainViewModel.isLoading.value = false
-                mainViewModel.connectionMessage.value = getString(R.string.connection_error_no_profile)
+                mainViewModel.cancelConnecting(getString(R.string.connection_error_no_profile))
                 return false
             }
         }
@@ -913,7 +870,7 @@ class MainActivity : BaseActivity() {
         com.v2ray.ang.handler.V2rayConfigManager.overrideSni = null
         val started = V2RayServiceManager.startVService(this)
         if (!started) {
-            mainViewModel.isLoading.value = false
+            mainViewModel.cancelConnecting(mainViewModel.connectionMessage.value)
         }
         return started
     }

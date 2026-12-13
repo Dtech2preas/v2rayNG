@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.AssetManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
@@ -14,6 +15,7 @@ import androidx.lifecycle.viewModelScope
 import com.v2ray.ang.AngApplication
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
+import com.v2ray.ang.dto.ConnectionState
 import com.v2ray.ang.dto.ProfileItem
 import com.v2ray.ang.dto.ServersCache
 import com.v2ray.ang.extension.serializable
@@ -25,6 +27,7 @@ import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.handler.SpeedtestManager
 import com.v2ray.ang.handler.SubscriptionUpdater
 import com.v2ray.ang.handler.V2RayServiceManager
+import com.v2ray.ang.util.EngineStateSync
 import com.v2ray.ang.util.MessageUtil
 import com.v2ray.ang.util.Utils
 import kotlinx.coroutines.CoroutineScope
@@ -43,8 +46,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     //var keywordFilter: String = MmkvManager.MmkvManager.decodeSettingsString(AppConfig.CACHE_KEYWORD_FILTER, "")?:""
     var keywordFilter = ""
     val serversCache = mutableListOf<ServersCache>()
-    val isRunning by lazy { MutableLiveData<Boolean>() }
-    val isLoading by lazy { MutableLiveData<Boolean>() }
+    val connectionState by lazy { MutableLiveData(ConnectionState.DISCONNECTED) }
+    val isRunning by lazy { MutableLiveData(false) }
+    val isLoading by lazy { MutableLiveData(false) }
+    val sessionStartTime by lazy { MutableLiveData(0L) }
+    val trafficSpeed by lazy { MutableLiveData(0L to 0L) }
     val updateListAction by lazy { MutableLiveData<Int>() }
     val updateTestResultAction by lazy { MutableLiveData<String>() }
     val universalUpdateStatus by lazy { MutableLiveData<String>() }
@@ -54,6 +60,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val tcpingTestScope by lazy { CoroutineScope(Dispatchers.IO) }
     private var timePollJob: Job? = null
     private var isRestarting = false
+    private var pendingConnectDeadlineMs = 0L
     private var isListening = false
 
     /**
@@ -70,23 +77,143 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         MessageUtil.sendMsg2Service(getApplication(), AppConfig.MSG_REGISTER_CLIENT, "")
     }
 
-    fun synchronizeEngineState(force: Boolean = false) {
-        val engineRunning = V2RayServiceManager.isRunning()
-        if (engineRunning) {
-            if (isRestarting && !force) return
-            if (isRunning.value != true) {
-                connectionMessage.value = null
-                connectionProbeResult.value = null
+    fun setUiVisible(visible: Boolean) {
+        MessageUtil.sendMsg2Service(getApplication(), AppConfig.MSG_UI_VISIBILITY, visible)
+        if (visible) {
+            synchronizeEngineState()
+            MessageUtil.sendMsg2Service(getApplication(), AppConfig.MSG_REGISTER_CLIENT, "")
+        }
+    }
+
+    fun beginConnecting() {
+        isRestarting = false
+        pendingConnectDeadlineMs = SystemClock.elapsedRealtime() + EngineStateSync.STARTUP_GRACE_MS
+        connectionProbeResult.value = null
+        connectionMessage.value = null
+        applyConnectionState(ConnectionState.CONNECTING)
+    }
+
+    fun cancelConnecting(errorMessage: String? = null) {
+        isRestarting = false
+        pendingConnectDeadlineMs = 0L
+        connectionMessage.value = errorMessage
+        applyConnectionState(ConnectionState.DISCONNECTED)
+    }
+
+    fun beginReconnecting(message: String) {
+        isRestarting = true
+        pendingConnectDeadlineMs = SystemClock.elapsedRealtime() + EngineStateSync.STARTUP_GRACE_MS
+        connectionProbeResult.value = null
+        connectionMessage.value = message
+        applyConnectionState(ConnectionState.CONNECTING)
+    }
+
+    private fun applyConnectionState(
+        newState: ConnectionState,
+        startTime: Long = 0L,
+        clearMessageOnConnect: Boolean = true
+    ) {
+        when (newState) {
+            ConnectionState.CONNECTED -> {
+                isRestarting = false
+                pendingConnectDeadlineMs = 0L
+                if (connectionState.value != ConnectionState.CONNECTED && clearMessageOnConnect) {
+                    connectionMessage.value = null
+                    connectionProbeResult.value = null
+                }
+                if (sessionStartTime.value != startTime) {
+                    sessionStartTime.value = startTime
+                }
+                if (isLoading.value != false) {
+                    isLoading.value = false
+                }
+                if (isRunning.value != true) {
+                    isRunning.value = true
+                }
+                if (connectionState.value != ConnectionState.CONNECTED) {
+                    connectionState.value = ConnectionState.CONNECTED
+                }
             }
-            isRunning.value = true
-            isLoading.value = false
-            isRestarting = false
-        } else {
-            connectionProbeResult.value = null
-            isRunning.value = false
-            if (!isRestarting && isLoading.value != true) {
-                isLoading.value = false
-                connectionMessage.value = null
+
+            ConnectionState.CONNECTING -> {
+                if (sessionStartTime.value != 0L) {
+                    sessionStartTime.value = 0L
+                }
+                if (trafficSpeed.value != (0L to 0L)) {
+                    trafficSpeed.value = 0L to 0L
+                }
+                if (isRunning.value != false) {
+                    isRunning.value = false
+                }
+                if (isLoading.value != true) {
+                    isLoading.value = true
+                }
+                if (connectionState.value != ConnectionState.CONNECTING) {
+                    connectionState.value = ConnectionState.CONNECTING
+                }
+            }
+
+            ConnectionState.DISCONNECTED -> {
+                isRestarting = false
+                pendingConnectDeadlineMs = 0L
+                if (connectionProbeResult.value != null) {
+                    connectionProbeResult.value = null
+                }
+                if (sessionStartTime.value != 0L) {
+                    sessionStartTime.value = 0L
+                }
+                if (trafficSpeed.value != (0L to 0L)) {
+                    trafficSpeed.value = 0L to 0L
+                }
+                if (isLoading.value != false) {
+                    isLoading.value = false
+                }
+                if (isRunning.value != false) {
+                    isRunning.value = false
+                }
+                if (connectionState.value != ConnectionState.DISCONNECTED) {
+                    connectionState.value = ConnectionState.DISCONNECTED
+                }
+            }
+        }
+    }
+
+    fun synchronizeEngineState(force: Boolean = false) {
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val snapshot = V2RayServiceManager.resolveRuntimeSnapshot(getApplication())
+        when (snapshot.state) {
+            ConnectionState.CONNECTED -> {
+                if (isRestarting && !force) return
+                applyConnectionState(ConnectionState.CONNECTED, startTime = snapshot.startTime)
+            }
+
+            ConnectionState.CONNECTING -> {
+                if (!snapshot.statusMessage.isNullOrBlank()) {
+                    connectionMessage.value = snapshot.statusMessage
+                }
+                applyConnectionState(ConnectionState.CONNECTING)
+            }
+
+            ConnectionState.DISCONNECTED -> {
+                val reconciled = EngineStateSync.reconcileUiState(
+                    snapshot = snapshot,
+                    isPendingConnect = pendingConnectDeadlineMs > 0L,
+                    pendingConnectDeadlineMs = pendingConnectDeadlineMs,
+                    isRestarting = isRestarting,
+                    nowElapsedMs = nowElapsed
+                )
+                if (reconciled.state == ConnectionState.CONNECTING) {
+                    applyConnectionState(ConnectionState.CONNECTING)
+                } else {
+                    val previousState = connectionState.value
+                    if (reconciled.timedOutStartup) {
+                        connectionMessage.value =
+                            getApplication<AngApplication>().getString(R.string.connection_error_generic)
+                    } else if (previousState == ConnectionState.CONNECTED) {
+                        connectionMessage.value = null
+                    }
+                    applyConnectionState(ConnectionState.DISCONNECTED)
+                }
             }
         }
     }
@@ -496,29 +623,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     synchronizeEngineState(force = true)
                 }
 
+                AppConfig.MSG_STATE_CONNECTING -> {
+                    val message = intent.getStringExtra("content")?.takeIf { it.isNotBlank() }
+                    if (message != null) {
+                        connectionMessage.value = message
+                    }
+                    if (pendingConnectDeadlineMs <= 0L) {
+                        pendingConnectDeadlineMs = SystemClock.elapsedRealtime() + EngineStateSync.STARTUP_GRACE_MS
+                    }
+                    applyConnectionState(ConnectionState.CONNECTING)
+                }
+
                 AppConfig.MSG_STATE_NOT_RUNNING -> {
+                    pendingConnectDeadlineMs = 0L
+                    isRestarting = false
                     synchronizeEngineState()
                 }
 
                 AppConfig.MSG_STATE_START_SUCCESS -> {
                     getApplication<AngApplication>().toastSuccess(R.string.toast_services_success)
-                    isRestarting = false
-                    connectionMessage.value = null
-                    connectionProbeResult.value = null
-                    isRunning.value = true
-                    isLoading.value = false
+                    val snapshot = V2RayServiceManager.resolveRuntimeSnapshot(getApplication())
+                    applyConnectionState(ConnectionState.CONNECTED, startTime = snapshot.startTime)
                 }
 
                 AppConfig.MSG_STATE_START_FAILURE -> {
                     val message = intent.getStringExtra("content")
                         ?.takeIf { it.isNotBlank() }
                         ?: getApplication<AngApplication>().getString(R.string.connection_error_generic)
-                    if (V2RayServiceManager.isRunning()) {
-                        synchronizeEngineState(force = true)
+                    val snapshot = V2RayServiceManager.resolveRuntimeSnapshot(getApplication())
+                    if (snapshot.state == ConnectionState.CONNECTED) {
+                        applyConnectionState(
+                            ConnectionState.CONNECTED,
+                            startTime = snapshot.startTime,
+                            clearMessageOnConnect = false
+                        )
                     } else {
-                        isRunning.value = false
-                        isLoading.value = false
-                        isRestarting = false
+                        applyConnectionState(ConnectionState.DISCONNECTED)
                     }
                     connectionMessage.value = message
                     connectionProbeResult.value = null
@@ -526,15 +666,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 AppConfig.MSG_STATE_RESTART -> {
-                    isRestarting = true
-                    isLoading.value = true
-                    connectionMessage.value = intent.getStringExtra("content")
+                    val message = intent.getStringExtra("content")
+                        ?.takeIf { it.isNotBlank() }
                         ?: getApplication<AngApplication>().getString(R.string.connection_reconnecting)
-                    connectionProbeResult.value = null
+                    beginReconnecting(message)
                 }
 
                 AppConfig.MSG_STATE_STOP_SUCCESS -> {
-                    synchronizeEngineState()
+                    isRestarting = false
+                    pendingConnectDeadlineMs = 0L
+                    connectionMessage.value = null
+                    applyConnectionState(ConnectionState.DISCONNECTED)
+                }
+
+                AppConfig.MSG_TRAFFIC_STATS -> {
+                    val stats = (intent.getSerializableExtra("content") as? LongArray)
+                        ?: intent.getLongArrayExtra("content")
+                    if (stats != null && stats.size >= 2 && connectionState.value == ConnectionState.CONNECTED) {
+                        trafficSpeed.value = stats[0] to stats[1]
+                    }
                 }
 
                 AppConfig.MSG_MEASURE_DELAY_SUCCESS -> {

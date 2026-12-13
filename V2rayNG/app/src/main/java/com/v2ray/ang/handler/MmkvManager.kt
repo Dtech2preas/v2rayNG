@@ -4,6 +4,8 @@ import com.tencent.mmkv.MMKV
 import com.v2ray.ang.AppConfig.PREF_IS_BOOTED
 import com.v2ray.ang.AppConfig.PREF_ROUTING_RULESET
 import com.v2ray.ang.dto.AssetUrlItem
+import com.v2ray.ang.dto.ConnectionState
+import com.v2ray.ang.dto.EngineRuntimeSnapshot
 import com.v2ray.ang.dto.WebDavConfig
 import com.v2ray.ang.dto.ProfileItem
 import com.v2ray.ang.dto.RulesetItem
@@ -18,6 +20,15 @@ internal fun decodeServerConfigJson(json: String): ProfileItem? =
         wsHeaders = wsHeaders.orEmpty()
     }
 
+internal fun decodeEngineRuntimeSnapshotJson(json: String): EngineRuntimeSnapshot? =
+    runCatching {
+        JsonUtil.fromJson(json, EngineRuntimeSnapshot::class.java)?.let { snapshot ->
+            snapshot.copy(
+                profile = snapshot.profile?.apply { wsHeaders = wsHeaders.orEmpty() }
+            )
+        }
+    }.getOrNull()
+
 object MmkvManager {
 
     //region private
@@ -30,11 +41,13 @@ object MmkvManager {
     private const val ID_SUB = "SUB"
     private const val ID_ASSET = "ASSET"
     private const val ID_SETTING = "SETTING"
+    private const val ID_ENGINE_STATE = "ENGINE_STATE"
     private const val KEY_SELECTED_SERVER = "SELECTED_SERVER"
     private const val KEY_ANG_CONFIGS = "ANG_CONFIGS"
     private const val KEY_SUB_IDS = "SUB_IDS"
     private const val KEY_WEBDAV_CONFIG = "WEBDAV_CONFIG"
     private const val KEY_TIME_BALANCE = "TIME_BALANCE"
+    private const val KEY_ENGINE_RUNTIME_SNAPSHOT = "ENGINE_RUNTIME_SNAPSHOT"
 
     //private val profileStorage by lazy { MMKV.mmkvWithID(ID_PROFILE_CONFIG, MMKV.MULTI_PROCESS_MODE) }
     private val mainStorage by lazy { MMKV.mmkvWithID(ID_MAIN, MMKV.MULTI_PROCESS_MODE) }
@@ -44,6 +57,7 @@ object MmkvManager {
     private val subStorage by lazy { MMKV.mmkvWithID(ID_SUB, MMKV.MULTI_PROCESS_MODE) }
     private val assetStorage by lazy { MMKV.mmkvWithID(ID_ASSET, MMKV.MULTI_PROCESS_MODE) }
     private val settingsStorage by lazy { MMKV.mmkvWithID(ID_SETTING, MMKV.MULTI_PROCESS_MODE) }
+    private val engineStateStorage by lazy { MMKV.mmkvWithID(ID_ENGINE_STATE, MMKV.MULTI_PROCESS_MODE) }
 
     //endregion
 
@@ -633,6 +647,23 @@ object MmkvManager {
      */
     fun setTimeBalance(balance: Long) {
         mainStorage.encode(KEY_TIME_BALANCE, balance)
+    }
+
+    //endregion
+
+    //region Engine State
+
+    fun encodeEngineRuntimeSnapshot(snapshot: EngineRuntimeSnapshot) {
+        engineStateStorage.encode(KEY_ENGINE_RUNTIME_SNAPSHOT, JsonUtil.toJson(snapshot))
+    }
+
+    fun decodeEngineRuntimeSnapshot(): EngineRuntimeSnapshot {
+        val json = engineStateStorage.decodeString(KEY_ENGINE_RUNTIME_SNAPSHOT)
+        if (json.isNullOrBlank()) {
+            return EngineRuntimeSnapshot(state = ConnectionState.DISCONNECTED)
+        }
+        return decodeEngineRuntimeSnapshotJson(json)
+            ?: EngineRuntimeSnapshot(state = ConnectionState.DISCONNECTED)
     }
 
     //endregion

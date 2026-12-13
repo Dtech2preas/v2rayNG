@@ -13,6 +13,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
@@ -23,6 +24,7 @@ import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.V2RayServiceManager
 import com.v2ray.ang.util.MessageUtil
 import com.v2ray.ang.util.SniScannerUtil
+import com.v2ray.ang.util.Utils
 import kotlinx.coroutines.*
 
 class SniScannerActivity : BaseActivity() {
@@ -151,11 +153,7 @@ class SniScannerActivity : BaseActivity() {
 
         // Register Receiver
         val filter = IntentFilter(AppConfig.BROADCAST_ACTION_ACTIVITY)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(mMsgReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            registerReceiver(mMsgReceiver, filter)
-        }
+        ContextCompat.registerReceiver(this, mMsgReceiver, filter, Utils.receiverFlags())
         receiverRegistered = true
 
         scanJob = lifecycleScope.launch(Dispatchers.Main) {
@@ -227,12 +225,12 @@ class SniScannerActivity : BaseActivity() {
     }
 
     private suspend fun stopScannerEngine(host: String): Boolean {
-        if (!V2RayServiceManager.isRunning()) return true
+        if (!V2RayServiceManager.isEngineActive(this)) return true
 
         updateStatus(host, "Stopping engine...")
         V2RayServiceManager.stopVService(this)
         return withTimeoutOrNull(10_000L) {
-            while (V2RayServiceManager.isRunning()) {
+            while (V2RayServiceManager.isEngineActive(this@SniScannerActivity)) {
                 delay(100L)
             }
             true

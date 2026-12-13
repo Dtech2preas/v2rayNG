@@ -1,18 +1,22 @@
 package com.v2ray.ang.handler
 
+import android.app.ActivityManager
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.VpnService
+import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.R
+import com.v2ray.ang.dto.ConnectionState
 import com.v2ray.ang.dto.EConfigType
+import com.v2ray.ang.dto.EngineRuntimeSnapshot
 import com.v2ray.ang.dto.ProfileItem
 import com.v2ray.ang.extension.toast
 import com.v2ray.ang.service.CustomPayloadSocksProxy
@@ -20,8 +24,10 @@ import com.v2ray.ang.service.ServiceControl
 import com.v2ray.ang.service.V2RayProxyOnlyService
 import com.v2ray.ang.service.V2RayVpnService
 import com.v2ray.ang.util.ConnectionDiagnostics
+import com.v2ray.ang.util.EngineStateSync
 import com.v2ray.ang.util.MessageUtil
 import com.v2ray.ang.util.ProxyPayload
+import com.v2ray.ang.util.TrafficRate
 import com.v2ray.ang.util.Utils
 import go.Seq
 import kotlinx.coroutines.CoroutineScope
@@ -59,9 +65,18 @@ object V2RayServiceManager {
     private var runningConnectionDetails: RunningConnectionDetails? = null
     @Volatile
     private var stopLoopJob: Job? = null
+    @Volatile
+    private var isServiceConnected = false
+    @Volatile
+    private var isStartingService = false
+    @Volatile
+    private var isRestartingCore = false
+    @Volatile
+    private var uiVisible = false
     var startTime: Long = 0
     private var timeMonitorJob: Job? = null
     private var networkRestartJob: Job? = null
+    private var uiTrafficJob: Job? = null
 
     var serviceControl: SoftReference<ServiceControl>? = null
         set(value) {
@@ -110,10 +125,144 @@ object V2RayServiceManager {
     }
 
     /**
-     * Checks if the V2Ray service is running.
-     * @return True if the service is running, false otherwise.
+     * Checks if the V2Ray service is running in the current process.
+     * @return True if the core controller is running in this process, false otherwise.
      */
     fun isRunning() = coreController.isRunning
+
+    fun resolveRuntimeSnapshot(context: Context): EngineRuntimeSnapshot {
+        if (coreController.isRunning) {
+            val state = when {
+                isRestartingCore -> ConnectionState.CONNECTING
+                isServiceConnected -> ConnectionState.CONNECTED
+                else -> ConnectionState.CONNECTING
+            }
+            return EngineRuntimeSnapshot(
+                state = state,
+                pid = Process.myPid(),
+                startTime = startTime,
+                statusMessage = if (isRestartingCore) {
+                    context.getString(R.string.connection_reconnecting)
+                } else {
+                    null
+                },
+                profile = currentConfig,
+                details = runningConnectionDetails,
+                updatedAtElapsed = SystemClock.elapsedRealtime()
+            )
+        }
+
+        val snapshot = MmkvManager.decodeEngineRuntimeSnapshot()
+        if (snapshot.state == ConnectionState.DISCONNECTED) {
+            return snapshot
+        }
+
+        val serviceAlive = isDaemonServiceRunning(context, snapshot.pid)
+        val alive = EngineStateSync.isSnapshotAlive(
+            snapshot = snapshot,
+            serviceRunningInOs = serviceAlive,
+            nowElapsedMs = SystemClock.elapsedRealtime()
+        )
+        if (!alive) {
+            val disconnected = EngineRuntimeSnapshot(
+                state = ConnectionState.DISCONNECTED,
+                updatedAtElapsed = SystemClock.elapsedRealtime()
+            )
+            MmkvManager.encodeEngineRuntimeSnapshot(disconnected)
+            return disconnected
+        }
+        return snapshot
+    }
+
+    fun isEngineRunning(context: Context): Boolean =
+        resolveRuntimeSnapshot(context).state == ConnectionState.CONNECTED
+
+    fun isEngineActive(context: Context): Boolean =
+        resolveRuntimeSnapshot(context).state != ConnectionState.DISCONNECTED
+
+    @Suppress("DEPRECATION")
+    private fun isDaemonServiceRunning(context: Context, expectedPid: Int): Boolean {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return false
+        val vpnClass = V2RayVpnService::class.java.name
+        val proxyClass = V2RayProxyOnlyService::class.java.name
+        val runningServices = runCatching { am.getRunningServices(Int.MAX_VALUE) }.getOrNull().orEmpty()
+        return runningServices.any { info ->
+            val name = info.service.className
+            (name == vpnClass || name == proxyClass) &&
+                (expectedPid <= 0 || info.pid == expectedPid)
+        }
+    }
+
+    fun markConnecting(context: Context, statusMessage: String? = null) {
+        isStartingService = true
+        isServiceConnected = false
+        val snapshot = EngineRuntimeSnapshot(
+            state = ConnectionState.CONNECTING,
+            pid = Process.myPid(),
+            startTime = 0L,
+            statusMessage = statusMessage,
+            profile = null,
+            details = null,
+            updatedAtElapsed = SystemClock.elapsedRealtime()
+        )
+        MmkvManager.encodeEngineRuntimeSnapshot(snapshot)
+        if (!isRestartingCore) {
+            MessageUtil.sendMsg2UI(context, AppConfig.MSG_STATE_CONNECTING, statusMessage.orEmpty())
+        }
+    }
+
+    fun markConnected(service: Service) {
+        if (!coreController.isRunning) {
+            markDisconnected(service)
+            return
+        }
+        isStartingService = false
+        isRestartingCore = false
+        isServiceConnected = true
+        if (startTime <= 0L) {
+            startTime = SystemClock.elapsedRealtime()
+        }
+        val snapshot = EngineRuntimeSnapshot(
+            state = ConnectionState.CONNECTED,
+            pid = Process.myPid(),
+            startTime = startTime,
+            statusMessage = null,
+            profile = currentConfig,
+            details = runningConnectionDetails,
+            updatedAtElapsed = SystemClock.elapsedRealtime()
+        )
+        MmkvManager.encodeEngineRuntimeSnapshot(snapshot)
+        MessageUtil.sendMsg2UI(service, AppConfig.MSG_STATE_START_SUCCESS, "")
+        if (uiVisible) {
+            startUiTrafficJob(service)
+        }
+    }
+
+    private fun markDisconnected(context: Context? = null, notifyUi: Boolean = true) {
+        isServiceConnected = false
+        isStartingService = false
+        stopUiTrafficJob()
+        if (isRestartingCore) {
+            MmkvManager.encodeEngineRuntimeSnapshot(
+                EngineRuntimeSnapshot(
+                    state = ConnectionState.CONNECTING,
+                    pid = Process.myPid(),
+                    statusMessage = context?.getString(R.string.connection_reconnecting),
+                    updatedAtElapsed = SystemClock.elapsedRealtime()
+                )
+            )
+            return
+        }
+        MmkvManager.encodeEngineRuntimeSnapshot(
+            EngineRuntimeSnapshot(
+                state = ConnectionState.DISCONNECTED,
+                updatedAtElapsed = SystemClock.elapsedRealtime()
+            )
+        )
+        if (notifyUi && context != null) {
+            MessageUtil.sendMsg2UI(context, AppConfig.MSG_STATE_STOP_SUCCESS, "")
+        }
+    }
 
     fun getRunningProfile(): ProfileItem? = currentConfig.takeIf { coreController.isRunning }
 
@@ -132,7 +281,7 @@ object V2RayServiceManager {
      * @param context The context from which the service is started.
      */
     private fun startContextService(context: Context): Boolean {
-        if (coreController.isRunning) {
+        if (isEngineRunning(context)) {
             return true
         }
         val guid = MmkvManager.getSelectServer()
@@ -158,6 +307,13 @@ object V2RayServiceManager {
             Intent(context.applicationContext, V2RayProxyOnlyService::class.java)
         }
         return try {
+            MmkvManager.encodeEngineRuntimeSnapshot(
+                EngineRuntimeSnapshot(
+                    state = ConnectionState.CONNECTING,
+                    pid = 0,
+                    updatedAtElapsed = SystemClock.elapsedRealtime()
+                )
+            )
             if (BuildConfig.DEBUG) {
                 Log.d(AppConfig.DEBUG_TAG, "startForegroundService requested elapsedRealtime=${SystemClock.elapsedRealtime()}")
             }
@@ -165,11 +321,25 @@ object V2RayServiceManager {
             true
         } catch (e: Exception) {
             Log.e(AppConfig.TAG, "Failed to start V2Ray foreground service", e)
+            MmkvManager.encodeEngineRuntimeSnapshot(
+                EngineRuntimeSnapshot(
+                    state = ConnectionState.DISCONNECTED,
+                    updatedAtElapsed = SystemClock.elapsedRealtime()
+                )
+            )
             reportStartFailure(context, R.string.connection_error_generic)
         }
     }
 
     private fun reportStartFailure(context: Context, messageRes: Int): Boolean {
+        if (!coreController.isRunning && !isRestartingCore) {
+            MmkvManager.encodeEngineRuntimeSnapshot(
+                EngineRuntimeSnapshot(
+                    state = ConnectionState.DISCONNECTED,
+                    updatedAtElapsed = SystemClock.elapsedRealtime()
+                )
+            )
+        }
         MessageUtil.sendMsg2UI(context, AppConfig.MSG_STATE_START_FAILURE, context.getString(messageRes))
         return false
     }
@@ -185,6 +355,8 @@ object V2RayServiceManager {
         }
 
         val service = getService() ?: return false
+        isStartingService = true
+        isServiceConnected = false
         val guid = MmkvManager.getSelectServer()
             ?: return reportStartFailure(service, R.string.connection_error_no_profile)
         val config = MmkvManager.decodeServerConfig(guid)
@@ -202,11 +374,13 @@ object V2RayServiceManager {
             }
         } catch (e: Exception) {
             Log.e(AppConfig.TAG, "Failed to start custom payload proxy", e)
+            isStartingService = false
             return reportStartFailure(service, R.string.connection_error_config)
         }
         val result = V2rayConfigManager.getV2rayConfig(service, guid, payloadProxyPort)
         if (!result.status) {
             CustomPayloadSocksProxy.stop()
+            isStartingService = false
             return reportStartFailure(service, R.string.connection_error_config)
         }
 
@@ -219,6 +393,7 @@ object V2RayServiceManager {
         } catch (e: Exception) {
             Log.e(AppConfig.TAG, "Failed to register broadcast receiver", e)
             CustomPayloadSocksProxy.stop()
+            isStartingService = false
             return reportStartFailure(service, R.string.connection_error_generic)
         }
 
@@ -235,7 +410,8 @@ object V2RayServiceManager {
             }
         } catch (e: Exception) {
             Log.e(AppConfig.TAG, "Failed to start Core loop", e)
-            stopCoreLoop()
+            isRestartingCore = false
+            stopCoreLoop(notifyUi = false)
             return reportStartFailure(
                 service,
                 ConnectionDiagnostics.hintResource(e.toString()) ?: R.string.connection_error_core
@@ -243,19 +419,19 @@ object V2RayServiceManager {
         }
 
         if (coreController.isRunning == false) {
-            stopCoreLoop()
+            isRestartingCore = false
+            stopCoreLoop(notifyUi = false)
             return reportStartFailure(service, R.string.connection_error_core)
         }
 
         val activeConfig = ProxyPayload.toWebSocketProfile(config) ?: config
         currentConfig = activeConfig
         runningConnectionDetails = buildRunningConnectionDetails(activeConfig, result.content)
+        startTime = SystemClock.elapsedRealtime()
 
         try {
-            MessageUtil.sendMsg2UI(service, AppConfig.MSG_STATE_START_SUCCESS, "")
             NotificationManager.showNotification(currentConfig)
             NotificationManager.startSpeedNotification(currentConfig)
-            startTime = SystemClock.elapsedRealtime()
 
             // Initialize time balance if needed
             var balance = MmkvManager.getTimeBalance()
@@ -271,7 +447,8 @@ object V2RayServiceManager {
             PluginServiceManager.runPlugin(service, config, result.socksPort)
         } catch (e: Exception) {
             Log.e(AppConfig.TAG, "Failed to startup service", e)
-            stopCoreLoop()
+            isRestartingCore = false
+            stopCoreLoop(notifyUi = false)
             return reportStartFailure(service, R.string.connection_error_generic)
         }
         return true
@@ -391,10 +568,17 @@ object V2RayServiceManager {
      * Unregisters broadcast receivers, stops notifications, and shuts down plugins.
      * @return True if the core was stopped successfully, false otherwise.
      */
-    fun stopCoreLoop(): Boolean {
+    fun stopCoreLoop(notifyUi: Boolean = true): Boolean {
         CustomPayloadSocksProxy.stop()
-        val service = getService() ?: return false
+        stopUiTrafficJob()
+        val service = getService() ?: run {
+            isServiceConnected = false
+            isStartingService = false
+            return false
+        }
 
+        isServiceConnected = false
+        isStartingService = false
         timeMonitorJob?.cancel()
         if (coreController.isRunning) {
             if (stopLoopJob?.isActive != true) {
@@ -413,7 +597,8 @@ object V2RayServiceManager {
                         if (stopped) {
                             currentConfig = null
                             runningConnectionDetails = null
-                            MessageUtil.sendMsg2UI(service, AppConfig.MSG_STATE_STOP_SUCCESS, "")
+                            startTime = 0
+                            markDisconnected(service, notifyUi = notifyUi)
                         } else {
                             Log.e(AppConfig.TAG, "Xray core still reports running after stopLoop")
                         }
@@ -423,7 +608,8 @@ object V2RayServiceManager {
         } else {
             currentConfig = null
             runningConnectionDetails = null
-            MessageUtil.sendMsg2UI(service, AppConfig.MSG_STATE_STOP_SUCCESS, "")
+            startTime = 0
+            markDisconnected(service, notifyUi = notifyUi)
         }
 
         NotificationManager.cancelNotification()
@@ -437,6 +623,51 @@ object V2RayServiceManager {
         PluginServiceManager.stopPlugin()
 
         return true
+    }
+
+    private fun startUiTrafficJob(service: Service?) {
+        val targetService = service ?: getService() ?: return
+        if (uiTrafficJob?.isActive == true) return
+        uiTrafficJob = CoroutineScope(Dispatchers.IO).launch {
+            var lastSampleTime = SystemClock.elapsedRealtime()
+            var hasBaseline = false
+            while (isActive && coreController.isRunning && uiVisible) {
+                val tags = currentConfig?.getAllOutboundTags().orEmpty()
+                    .filterNot { it == AppConfig.TAG_BLOCKED }
+                val uploadedBytes = tags.sumOf { tag ->
+                    queryStats(tag, AppConfig.UPLINK).coerceAtLeast(0L)
+                }
+                val downloadedBytes = tags.sumOf { tag ->
+                    queryStats(tag, AppConfig.DOWNLINK).coerceAtLeast(0L)
+                }
+                val sampleTime = SystemClock.elapsedRealtime()
+                val elapsedMillis = (sampleTime - lastSampleTime).coerceAtLeast(1L)
+                lastSampleTime = sampleTime
+
+                val uploadRate = if (hasBaseline) {
+                    TrafficRate.bytesPerSecond(uploadedBytes, elapsedMillis)
+                } else {
+                    0L
+                }
+                val downloadRate = if (hasBaseline) {
+                    TrafficRate.bytesPerSecond(downloadedBytes, elapsedMillis)
+                } else {
+                    0L
+                }
+                MessageUtil.sendMsg2UI(
+                    targetService,
+                    AppConfig.MSG_TRAFFIC_STATS,
+                    longArrayOf(uploadRate, downloadRate)
+                )
+                hasBaseline = true
+                delay(1_000L)
+            }
+        }
+    }
+
+    private fun stopUiTrafficJob() {
+        uiTrafficJob?.cancel()
+        uiTrafficJob = null
     }
 
     /**
@@ -579,17 +810,59 @@ object V2RayServiceManager {
          */
         override fun onReceive(ctx: Context?, intent: Intent?) {
             val serviceControl = serviceControl?.get() ?: return
+            val service = serviceControl.getService()
             when (intent?.getIntExtra("key", 0)) {
                 AppConfig.MSG_REGISTER_CLIENT -> {
-                    if (coreController.isRunning) {
-                        MessageUtil.sendMsg2UI(serviceControl.getService(), AppConfig.MSG_STATE_RUNNING, "")
-                    } else {
-                        MessageUtil.sendMsg2UI(serviceControl.getService(), AppConfig.MSG_STATE_NOT_RUNNING, "")
+                    when {
+                        coreController.isRunning && isServiceConnected && !isRestartingCore -> {
+                            MmkvManager.encodeEngineRuntimeSnapshot(
+                                EngineRuntimeSnapshot(
+                                    state = ConnectionState.CONNECTED,
+                                    pid = Process.myPid(),
+                                    startTime = startTime,
+                                    statusMessage = null,
+                                    profile = currentConfig,
+                                    details = runningConnectionDetails,
+                                    updatedAtElapsed = SystemClock.elapsedRealtime()
+                                )
+                            )
+                            MessageUtil.sendMsg2UI(service, AppConfig.MSG_STATE_RUNNING, "")
+                            if (uiVisible) {
+                                startUiTrafficJob(service)
+                            }
+                        }
+                        isRestartingCore -> {
+                            MessageUtil.sendMsg2UI(
+                                service,
+                                AppConfig.MSG_STATE_RESTART,
+                                service.getString(R.string.connection_reconnecting)
+                            )
+                        }
+                        isStartingService -> {
+                            MessageUtil.sendMsg2UI(service, AppConfig.MSG_STATE_CONNECTING, "")
+                        }
+                        else -> {
+                            markDisconnected(service, notifyUi = false)
+                            MessageUtil.sendMsg2UI(service, AppConfig.MSG_STATE_NOT_RUNNING, "")
+                        }
                     }
                 }
 
                 AppConfig.MSG_UNREGISTER_CLIENT -> {
-                    // nothing to do
+                    uiVisible = false
+                    stopUiTrafficJob()
+                }
+
+                AppConfig.MSG_UI_VISIBILITY -> {
+                    val visible = (intent.getSerializableExtra("content") as? Boolean)
+                        ?: intent.getBooleanExtra("content", false)
+                    uiVisible = visible
+                    NotificationManager.setMainActivityVisible(visible, currentConfig)
+                    if (visible && coreController.isRunning && isServiceConnected) {
+                        startUiTrafficJob(service)
+                    } else {
+                        stopUiTrafficJob()
+                    }
                 }
 
                 AppConfig.MSG_STATE_START -> {
@@ -598,14 +871,16 @@ object V2RayServiceManager {
 
                 AppConfig.MSG_STATE_STOP -> {
                     Log.i(AppConfig.TAG, "Stop Service")
+                    isRestartingCore = false
                     serviceControl.stopService()
                 }
 
                 AppConfig.MSG_STATE_RESTART -> {
                     Log.i(AppConfig.TAG, "Restart Service")
-                    val service = serviceControl.getService()
                     val context = service.applicationContext
                     networkRestartJob?.cancel()
+                    isRestartingCore = true
+                    markConnecting(service, service.getString(R.string.connection_reconnecting))
                     MessageUtil.sendMsg2UI(
                         service,
                         AppConfig.MSG_STATE_RESTART,
@@ -621,8 +896,24 @@ object V2RayServiceManager {
                             true
                         } == true
                         if (stopped) {
-                            startVService(context)
+                            isRestartingCore = false
+                            if (!startVService(context)) {
+                                markDisconnected()
+                            }
                         } else if (coreController.isRunning) {
+                            isRestartingCore = false
+                            isServiceConnected = true
+                            MmkvManager.encodeEngineRuntimeSnapshot(
+                                EngineRuntimeSnapshot(
+                                    state = ConnectionState.CONNECTED,
+                                    pid = Process.myPid(),
+                                    startTime = startTime,
+                                    statusMessage = null,
+                                    profile = currentConfig,
+                                    details = runningConnectionDetails,
+                                    updatedAtElapsed = SystemClock.elapsedRealtime()
+                                )
+                            )
                             MessageUtil.sendMsg2UI(context, AppConfig.MSG_STATE_RUNNING, "")
                             MessageUtil.sendMsg2UI(
                                 context,
@@ -630,6 +921,8 @@ object V2RayServiceManager {
                                 context.getString(R.string.connection_error_restart_timeout)
                             )
                         } else {
+                            isRestartingCore = false
+                            markDisconnected()
                             reportStartFailure(context, R.string.connection_error_core)
                         }
                     }

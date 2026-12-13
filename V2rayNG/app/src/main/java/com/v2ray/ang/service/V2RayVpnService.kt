@@ -34,6 +34,7 @@ import java.lang.ref.SoftReference
 class V2RayVpnService : VpnService(), ServiceControl {
     private lateinit var mInterface: ParcelFileDescriptor
     private var isRunning = false
+    private var stopRequested = false
     private var tun2SocksService: Tun2SocksControl? = null
     private val reconnectHandler = Handler(Looper.getMainLooper())
     private var lastAvailableNetwork: Network? = null
@@ -123,6 +124,9 @@ class V2RayVpnService : VpnService(), ServiceControl {
 
     override fun onDestroy() {
         reconnectHandler.removeCallbacks(reconnectAfterNetworkChange)
+        if (!stopRequested && (isRunning || V2RayServiceManager.isRunning())) {
+            stopV2Ray(isForced = false)
+        }
         super.onDestroy()
         NotificationManager.cancelNotification()
     }
@@ -131,6 +135,8 @@ class V2RayVpnService : VpnService(), ServiceControl {
         if (BuildConfig.DEBUG) {
             Log.d(AppConfig.DEBUG_TAG, "VPN onStartCommand elapsedRealtime=${SystemClock.elapsedRealtime()}")
         }
+        stopRequested = false
+        V2RayServiceManager.markConnecting(this)
         if (V2RayServiceManager.startCoreLoop()) {
             startService()
         } else {
@@ -185,6 +191,7 @@ class V2RayVpnService : VpnService(), ServiceControl {
         }
 
         runTun2socks()
+        V2RayServiceManager.markConnected(this)
     }
 
     /**
@@ -361,10 +368,7 @@ class V2RayVpnService : VpnService(), ServiceControl {
      * @param isForced Whether to force stop the service.
      */
     private fun stopV2Ray(isForced: Boolean = true) {
-//        val configName = defaultDPreference.getPrefString(PREF_CURR_CONFIG_GUID, "")
-//        val emptyInfo = VpnNetworkInfo()
-//        val info = loadVpnNetworkInfo(configName, emptyInfo)!! + (lastNetworkInfo ?: emptyInfo)
-//        saveVpnNetworkInfo(configName, info)
+        stopRequested = true
         isRunning = false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             try {
