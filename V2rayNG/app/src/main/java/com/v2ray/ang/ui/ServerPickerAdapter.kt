@@ -69,11 +69,14 @@ class ServerPickerAdapter(
             if (item.guid == MmkvManager.getSelectServer()) View.VISIBLE else View.GONE
 
         val affiliation = MmkvManager.decodeServerAffiliationInfo(item.guid)
+        val delay = affiliation?.testDelayMillis ?: 0L
         holder.binding.tvServerPing.text = affiliation?.getTestDelayString().orEmpty()
-        val pingColor = if ((affiliation?.testDelayMillis ?: 0L) < 0L) {
-            R.color.colorPingRed
-        } else {
-            R.color.colorPing
+        val pingColor = when {
+            delay < 0L -> R.color.colorPingRed
+            delay == 0L -> R.color.colorTextSecondary
+            delay < 150L -> R.color.colorPing
+            delay < 400L -> R.color.colorPingMedium
+            else -> R.color.colorPingRed
         }
         holder.binding.tvServerPing.setTextColor(ContextCompat.getColor(context, pingColor))
 

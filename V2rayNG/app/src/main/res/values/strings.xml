@@ -45,6 +45,12 @@
     <string name="server_picker_host">WebSocket Host</string>
     <string name="server_picker_save">Save</string>
     <string name="server_picker_delete_confirmation">Delete this server profile? This cannot be undone.</string>
+    <string name="server_picker_test_all">Test All</string>
+    <string name="server_picker_sort_fastest">Fastest</string>
+    <string name="home_session_total_placeholder">0 B</string>
+    <string name="home_action_edit_payload">Edit Payload</string>
+    <string name="home_connect_first_to_ping">Connect first to test ping</string>
+    <string name="home_cancelling_connection">Cancelled</string>
     <string name="home_payload_proxy_settings">Payload &amp; proxy settings</string>
     <string name="home_payload_proxy_save">Save connection settings</string>
     <string name="home_payload_proxy_apply_hint">Saved to the selected profile; changes apply on your next connection.</string>

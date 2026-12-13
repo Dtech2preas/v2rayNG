@@ -53,6 +53,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val isLoading by lazy { MutableLiveData(false) }
     val sessionStartTime by lazy { MutableLiveData(0L) }
     val trafficSpeed by lazy { MutableLiveData(0L to 0L) }
+    val sessionTrafficTotal by lazy { MutableLiveData(0L to 0L) }
     val updateListAction by lazy { MutableLiveData<Int>() }
     val updateTestResultAction by lazy { MutableLiveData<String>() }
     val universalUpdateStatus by lazy { MutableLiveData<String>() }
@@ -144,6 +145,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (trafficSpeed.value != (0L to 0L)) {
                     trafficSpeed.value = 0L to 0L
                 }
+                if (sessionTrafficTotal.value != (0L to 0L)) {
+                    sessionTrafficTotal.value = 0L to 0L
+                }
                 if (isRunning.value != false) {
                     isRunning.value = false
                 }
@@ -166,6 +170,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 if (trafficSpeed.value != (0L to 0L)) {
                     trafficSpeed.value = 0L to 0L
+                }
+                if (sessionTrafficTotal.value != (0L to 0L)) {
+                    sessionTrafficTotal.value = 0L to 0L
                 }
                 if (isLoading.value != false) {
                     isLoading.value = false
@@ -442,10 +449,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         for (item in serversCopy) {
             item.profile.let { outbound ->
                 val serverAddress = outbound.server
-                val serverPort = outbound.serverPort
+                val serverPort = outbound.serverPort?.toIntOrNull()
                 if (serverAddress != null && serverPort != null) {
                     tcpingTestScope.launch {
-                        val testResult = SpeedtestManager.tcping(serverAddress, serverPort.toInt())
+                        val testResult = SpeedtestManager.tcping(serverAddress, serverPort)
                         launch(Dispatchers.Main) {
                             MmkvManager.encodeServerTestDelayMillis(item.guid, testResult)
                             updateListAction.value = getPosition(item.guid)
@@ -705,6 +712,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         ?: intent.getLongArrayExtra("content")
                     if (stats != null && stats.size >= 2 && connectionState.value == ConnectionState.CONNECTED) {
                         trafficSpeed.value = stats[0] to stats[1]
+                        if (stats.size >= 4) {
+                            sessionTrafficTotal.value = stats[2] to stats[3]
+                        }
                     }
                 }
 

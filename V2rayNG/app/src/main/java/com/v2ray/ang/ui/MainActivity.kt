@@ -12,9 +12,12 @@ import android.os.SystemClock
 import android.text.InputType
 import android.util.Log
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.View
 import android.view.animation.Animation
+import android.view.animation.LinearInterpolator
+import android.view.animation.RotateAnimation
 import android.view.animation.ScaleAnimation
 import android.widget.EditText
 import android.widget.HorizontalScrollView
@@ -36,6 +39,9 @@ import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.AppConfig.VPN
 import com.v2ray.ang.R
@@ -98,6 +104,18 @@ class MainActivity : BaseActivity() {
         }
     }
 
+    private val refreshSpinAnimation by lazy {
+        RotateAnimation(
+            0f, 360f,
+            Animation.RELATIVE_TO_SELF, 0.5f,
+            Animation.RELATIVE_TO_SELF, 0.5f
+        ).apply {
+            duration = 900
+            repeatCount = Animation.INFINITE
+            interpolator = LinearInterpolator()
+        }
+    }
+
     val mainViewModel: MainViewModel by viewModels()
 
     // register activity result for requesting permission
@@ -118,7 +136,16 @@ class MainActivity : BaseActivity() {
 
         // Connect Button logic (Using new container)
         binding.btnConnectContainer.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
             handleConnectClick()
+        }
+
+        binding.btnErrorEditPayload.setOnClickListener {
+            showAdvancedConnectionSettingsDialog()
+        }
+
+        binding.btnErrorViewLogs.setOnClickListener {
+            startActivity(Intent(this, LogcatActivity::class.java))
         }
 
         binding.btnSelectServer.setOnClickListener {
@@ -149,6 +176,8 @@ class MainActivity : BaseActivity() {
                 updateConnectionStatus(getString(R.string.connection_status_engine_running))
                 setTestState(getString(R.string.connection_test_testing))
                 mainViewModel.testCurrentServerRealPing()
+            } else {
+                toast(R.string.home_connect_first_to_ping)
             }
         }
 
@@ -254,6 +283,7 @@ class MainActivity : BaseActivity() {
         engineStateMonitorJob = null
         mainViewModel.stopTimePolling()
         binding.viewPulse.clearAnimation()
+        binding.ivRefresh.clearAnimation()
         binding.chronometer.stop()
         mainViewModel.setUiVisible(false)
         super.onStop()
@@ -268,10 +298,13 @@ class MainActivity : BaseActivity() {
                 V2RayServiceManager.stopVService(this)
             }
             ConnectionState.CONNECTING -> {
-                mainViewModel.synchronizeEngineState()
+                mainViewModel.cancelConnecting(getString(R.string.home_cancelling_connection))
+                V2RayServiceManager.stopVService(this)
             }
             ConnectionState.DISCONNECTED -> {
                 if (mainViewModel.connectionState.value == ConnectionState.CONNECTING) {
+                    mainViewModel.cancelConnecting(getString(R.string.home_cancelling_connection))
+                    V2RayServiceManager.stopVService(this)
                     return
                 }
                 mainViewModel.beginConnecting()
@@ -332,10 +365,14 @@ class MainActivity : BaseActivity() {
                     result -> R.string.connection_status_probe_success
                     mainViewModel.connectionMessage.value.isNullOrBlank() ->
                         R.string.connection_status_probe_failure
-                    else -> return@observe
+                    else -> {
+                        updateErrorActionsVisibility()
+                        return@observe
+                    }
                 }
                 updateConnectionStatus(getString(status))
             }
+            updateErrorActionsVisibility()
         }
         mainViewModel.connectionMessage.observe(this) { message ->
             if (!message.isNullOrBlank()) {
@@ -348,6 +385,7 @@ class MainActivity : BaseActivity() {
                 }
                 updateConnectionStatus(fallback)
             }
+            updateErrorActionsVisibility()
         }
         mainViewModel.remainingTime.observe(this) { timeStr ->
             binding.tvRemainingTime.text = timeStr
@@ -360,15 +398,28 @@ class MainActivity : BaseActivity() {
         mainViewModel.trafficSpeed.observe(this) { (uploadRate, downloadRate) ->
             updateTrafficUI(uploadRate, downloadRate)
         }
+        mainViewModel.sessionTrafficTotal.observe(this) { (uploadBytes, downloadBytes) ->
+            binding.tvUploadTotal.text = formatByteSize(uploadBytes)
+            binding.tvDownloadTotal.text = formatByteSize(downloadBytes)
+        }
         mainViewModel.connectionState.observe(this) { state ->
             renderConnectionState(state)
+            updateErrorActionsVisibility()
         }
         mainViewModel.universalUpdateStatus.observe(this) { status ->
             if (status.isNullOrEmpty()) {
                 binding.tvUniversalStatus.visibility = View.GONE
+                binding.ivRefresh.clearAnimation()
+                binding.ivRefresh.isEnabled = true
+                binding.ivRefresh.alpha = 1.0f
             } else {
                 binding.tvUniversalStatus.visibility = View.VISIBLE
                 binding.tvUniversalStatus.text = status
+                if (binding.ivRefresh.animation == null) {
+                    binding.ivRefresh.startAnimation(refreshSpinAnimation)
+                }
+                binding.ivRefresh.isEnabled = false
+                binding.ivRefresh.alpha = 0.6f
             }
         }
         mainViewModel.startListenBroadcast()
@@ -380,6 +431,8 @@ class MainActivity : BaseActivity() {
             ConnectionState.CONNECTED -> {
                 binding.btnConnectContainer.isEnabled = true
                 binding.btnConnectContainer.setBackgroundResource(R.drawable.bg_connect_button_connected)
+                binding.ivConnectIcon.visibility = View.VISIBLE
+                binding.pbConnectLoading.visibility = View.GONE
                 binding.ivConnectIcon.setImageResource(R.drawable.ic_stop_24dp)
                 binding.viewPulse.setBackgroundResource(R.drawable.ic_pulse_connected)
                 binding.viewPulse.visibility = View.VISIBLE
@@ -401,6 +454,7 @@ class MainActivity : BaseActivity() {
                         ?: getString(R.string.connection_status_engine_running)
                 )
                 binding.layoutTest.isFocusable = true
+                binding.layoutTest.alpha = 1.0f
                 mainViewModel.testCurrentServerRealPing()
 
                 if (!hasShownAdForSession) {
@@ -410,9 +464,10 @@ class MainActivity : BaseActivity() {
             }
 
             ConnectionState.CONNECTING -> {
-                binding.btnConnectContainer.isEnabled = false
+                binding.btnConnectContainer.isEnabled = true
                 binding.btnConnectContainer.setBackgroundResource(R.drawable.bg_connect_button)
-                binding.ivConnectIcon.setImageResource(R.drawable.ic_power_24dp)
+                binding.ivConnectIcon.visibility = View.GONE
+                binding.pbConnectLoading.visibility = View.VISIBLE
                 binding.viewPulse.setBackgroundResource(R.drawable.ic_pulse)
                 binding.viewPulse.visibility = View.VISIBLE
                 if (binding.viewPulse.animation == null) {
@@ -422,7 +477,10 @@ class MainActivity : BaseActivity() {
                 binding.chronometer.stop()
                 binding.chronometer.base = SystemClock.elapsedRealtime()
                 binding.layoutTest.isFocusable = false
+                binding.layoutTest.alpha = 0.45f
                 updateTrafficUI(0L, 0L)
+                binding.tvUploadTotal.setText(R.string.home_session_total_placeholder)
+                binding.tvDownloadTotal.setText(R.string.home_session_total_placeholder)
                 updateConnectionStatus(
                     mainViewModel.connectionMessage.value?.takeIf { it.isNotBlank() }
                         ?: getString(R.string.connection_connecting)
@@ -434,6 +492,8 @@ class MainActivity : BaseActivity() {
                 hasShownAdForSession = false
                 binding.btnConnectContainer.isEnabled = true
                 binding.btnConnectContainer.setBackgroundResource(R.drawable.bg_connect_button)
+                binding.ivConnectIcon.visibility = View.VISIBLE
+                binding.pbConnectLoading.visibility = View.GONE
                 binding.ivConnectIcon.setImageResource(R.drawable.ic_power_24dp)
                 binding.viewPulse.clearAnimation()
                 binding.viewPulse.visibility = View.INVISIBLE
@@ -441,7 +501,10 @@ class MainActivity : BaseActivity() {
                 binding.chronometer.stop()
                 binding.chronometer.base = SystemClock.elapsedRealtime()
                 binding.layoutTest.isFocusable = false
+                binding.layoutTest.alpha = 0.45f
                 updateTrafficUI(0L, 0L)
+                binding.tvUploadTotal.setText(R.string.home_session_total_placeholder)
+                binding.tvDownloadTotal.setText(R.string.home_session_total_placeholder)
                 updateConnectionStatus(
                     mainViewModel.connectionMessage.value?.takeIf { it.isNotBlank() }
                         ?: getString(R.string.connection_not_connected)
@@ -468,6 +531,29 @@ class MainActivity : BaseActivity() {
         } while (value >= 1024 && unit < units.lastIndex)
 
         return String.format(Locale.getDefault(), "%.1f %s", value, units[unit])
+    }
+
+    private fun formatByteSize(bytes: Long): String {
+        if (bytes < 1024L) return "$bytes B"
+        val units = arrayOf("KB", "MB", "GB", "TB")
+        var value = bytes.toDouble()
+        var unit = -1
+        do {
+            value /= 1024.0
+            unit++
+        } while (value >= 1024.0 && unit < units.lastIndex)
+        return String.format(Locale.getDefault(), "%.1f %s", value, units[unit])
+    }
+
+    private fun updateErrorActionsVisibility() {
+        val state = mainViewModel.connectionState.value
+        val hasMessage = !mainViewModel.connectionMessage.value.isNullOrBlank()
+        val showErrorActions = when (state) {
+            ConnectionState.CONNECTING -> false
+            ConnectionState.CONNECTED -> mainViewModel.connectionProbeResult.value == false
+            else -> hasMessage
+        }
+        binding.layoutErrorActions.isVisible = showErrorActions
     }
 
     private fun updateConnectionStatus(message: String) {
@@ -535,6 +621,8 @@ class MainActivity : BaseActivity() {
         val dialog = BottomSheetDialog(this)
         val content = layoutInflater.inflate(R.layout.dialog_server_picker, null)
         val search = content.findViewById<EditText>(R.id.et_server_search)
+        val btnTestAll = content.findViewById<MaterialButton>(R.id.btn_server_picker_test_all)
+        val btnSortFastest = content.findViewById<MaterialButton>(R.id.btn_server_picker_sort_fastest)
         val recyclerView = content.findViewById<RecyclerView>(R.id.recycler_server_picker)
         val noResults = content.findViewById<View>(R.id.tv_server_picker_no_results)
         val adapter = ServerPickerAdapter(
@@ -558,6 +646,14 @@ class MainActivity : BaseActivity() {
         adapter.submitProfiles(mainViewModel.serversCache.toList())
         noResults.isVisible = adapter.itemCount == 0
         recyclerView.isVisible = adapter.itemCount > 0
+        btnTestAll.setOnClickListener {
+            mainViewModel.testAllTcping()
+            toast(R.string.connection_test_testing)
+        }
+        btnSortFastest.setOnClickListener {
+            mainViewModel.sortByTestResults()
+            mainViewModel.reloadServerList()
+        }
         search.addTextChangedListener(object : android.text.TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
@@ -599,36 +695,35 @@ class MainActivity : BaseActivity() {
 
     private fun showServerIdentityDialog(guid: String) {
         val profile = MmkvManager.decodeServerConfig(guid) ?: return
+        val density = resources.displayMetrics.density
+        val padding = (20 * density).toInt()
         val container = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL
-            val padding = (20 * resources.displayMetrics.density).toInt()
-            setPadding(padding, padding, padding, padding)
+            setPadding(padding, (12 * density).toInt(), padding, (4 * density).toInt())
         }
-        val sniInput = EditText(this).apply {
-            hint = getString(R.string.server_picker_sni)
-            setText(profile.sni.orEmpty())
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+        val (sniLayout, sniInput) = createOutlinedInput(
+            hint = getString(R.string.server_picker_sni),
+            initialValue = profile.sni.orEmpty()
+        )
+        val (hostLayout, hostInput) = createOutlinedInput(
+            hint = getString(R.string.server_picker_host),
+            initialValue = profile.host.orEmpty()
+        )
+        hostLayout.layoutParams = android.widget.LinearLayout.LayoutParams(
+            android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+            android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply {
+            topMargin = (12 * density).toInt()
         }
-        val hostInput = EditText(this).apply {
-            hint = getString(R.string.server_picker_host)
-            setText(profile.host.orEmpty())
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
-        }
-        container.addView(android.widget.TextView(this).apply {
-            setText(R.string.server_picker_sni)
-        })
-        container.addView(sniInput)
-        container.addView(android.widget.TextView(this).apply {
-            setText(R.string.server_picker_host)
-        })
-        container.addView(hostInput)
+        container.addView(sniLayout)
+        container.addView(hostLayout)
 
-        AlertDialog.Builder(this)
+        MaterialAlertDialogBuilder(this)
             .setTitle(R.string.server_picker_edit_identity)
             .setView(container)
             .setPositiveButton(R.string.server_picker_save) { _, _ ->
-                profile.sni = sniInput.text.toString().trim().takeIf { it.isNotEmpty() }
-                profile.host = hostInput.text.toString().trim().takeIf { it.isNotEmpty() }
+                profile.sni = sniInput.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                profile.host = hostInput.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
                 if (saveServerProfile(guid, profile)) {
                     updateActiveProfile()
                     restartSelectedServerIfActive(guid)
@@ -640,15 +735,24 @@ class MainActivity : BaseActivity() {
 
     private fun showRenameServerDialog(guid: String) {
         val profile = MmkvManager.decodeServerConfig(guid) ?: return
-        val input = EditText(this).apply {
-            setText(profile.remarks)
-            hint = getString(R.string.server_picker_rename)
+        val density = resources.displayMetrics.density
+        val padding = (20 * density).toInt()
+        val container = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(padding, (12 * density).toInt(), padding, (4 * density).toInt())
         }
-        AlertDialog.Builder(this)
+        val (nameLayout, nameInput) = createOutlinedInput(
+            hint = getString(R.string.server_picker_rename),
+            initialValue = profile.remarks,
+            inputType = InputType.TYPE_CLASS_TEXT
+        )
+        container.addView(nameLayout)
+
+        MaterialAlertDialogBuilder(this)
             .setTitle(R.string.server_picker_rename)
-            .setView(input)
+            .setView(container)
             .setPositiveButton(R.string.server_picker_save) { _, _ ->
-                val newName = input.text.toString().trim()
+                val newName = nameInput.text?.toString()?.trim().orEmpty()
                 if (newName.isNotEmpty()) {
                     profile.remarks = newName
                     if (saveServerProfile(guid, profile)) {
@@ -658,6 +762,35 @@ class MainActivity : BaseActivity() {
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+    }
+
+    private fun createOutlinedInput(
+        hint: String,
+        initialValue: String,
+        inputType: Int = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+    ): Pair<TextInputLayout, TextInputEditText> {
+        val textColor = ContextCompat.getColor(this, R.color.colorTextPrimary)
+        val hintColor = ColorStateList.valueOf(ContextCompat.getColor(this, R.color.colorTextSecondary))
+        val strokeColor = ColorStateList.valueOf(ContextCompat.getColor(this, R.color.colorBlueBright))
+        val inputLayout = TextInputLayout(
+            this,
+            null,
+            com.google.android.material.R.attr.textInputOutlinedStyle
+        ).apply {
+            boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
+            setBoxStrokeColorStateList(strokeColor)
+            defaultHintTextColor = hintColor
+            endIconMode = TextInputLayout.END_ICON_CLEAR_TEXT
+            setEndIconTintList(hintColor)
+            this.hint = hint
+        }
+        val editText = TextInputEditText(inputLayout.context).apply {
+            setText(initialValue)
+            setTextColor(textColor)
+            this.inputType = inputType
+        }
+        inputLayout.addView(editText)
+        return inputLayout to editText
     }
 
     private fun showDeleteServerDialog(guid: String) {

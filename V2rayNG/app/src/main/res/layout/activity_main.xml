@@ -229,8 +229,60 @@
                                 android:contentDescription="@string/home_toggle_connection"
                                 android:src="@drawable/ic_power_24dp"
                                 app:tint="@color/colorTextPrimary" />
+
+                            <ProgressBar
+                                android:id="@+id/pb_connect_loading"
+                                android:layout_width="30dp"
+                                android:layout_height="30dp"
+                                android:layout_gravity="center"
+                                android:indeterminateTint="@color/colorTextPrimary"
+                                android:visibility="gone" />
                         </FrameLayout>
                     </FrameLayout>
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/layout_error_actions"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:visibility="gone">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_error_edit_payload"
+                        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                        android:layout_width="0dp"
+                        android:layout_height="36dp"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:text="@string/home_action_edit_payload"
+                        android:textAllCaps="false"
+                        android:textColor="@color/colorBlueBright"
+                        android:textSize="11sp"
+                        app:cornerRadius="10dp"
+                        app:strokeColor="#315B8D"
+                        app:strokeWidth="1dp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_error_view_logs"
+                        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                        android:layout_width="0dp"
+                        android:layout_height="36dp"
+                        android:layout_marginStart="6dp"
+                        android:layout_weight="1"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:text="@string/home_action_view_logs"
+                        android:textAllCaps="false"
+                        android:textColor="@color/colorTextPrimary"
+                        android:textSize="11sp"
+                        app:cornerRadius="10dp"
+                        app:strokeColor="#315B8D"
+                        app:strokeWidth="1dp" />
                 </LinearLayout>
 
                 <View
@@ -416,6 +468,15 @@
                             android:textSize="22sp"
                             android:textStyle="bold"
                             android:fontFamily="sans-serif-medium" />
+
+                        <TextView
+                            android:id="@+id/tv_upload_total"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="@string/home_session_total_placeholder"
+                            android:textColor="@color/colorTextSecondary"
+                            android:textSize="11sp" />
                     </LinearLayout>
 
                     <View
@@ -449,6 +510,15 @@
                             android:textSize="22sp"
                             android:textStyle="bold"
                             android:fontFamily="sans-serif-medium" />
+
+                        <TextView
+                            android:id="@+id/tv_download_total"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="@string/home_session_total_placeholder"
+                            android:textColor="@color/colorTextSecondary"
+                            android:textSize="11sp" />
                     </LinearLayout>
                 </LinearLayout>
             </LinearLayout>

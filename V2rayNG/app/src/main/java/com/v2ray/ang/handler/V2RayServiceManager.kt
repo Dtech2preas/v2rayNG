@@ -76,6 +76,10 @@ object V2RayServiceManager {
     @Volatile
     private var uiVisible = false
     var startTime: Long = 0
+    @Volatile
+    private var sessionUploadBytes: Long = 0L
+    @Volatile
+    private var sessionDownloadBytes: Long = 0L
     private var timeMonitorJob: Job? = null
     private var networkRestartJob: Job? = null
     private var uiTrafficJob: Job? = null
@@ -435,6 +439,8 @@ object V2RayServiceManager {
         currentConfig = activeConfig
         runningConnectionDetails = buildRunningConnectionDetails(activeConfig, result.content)
         startTime = SystemClock.elapsedRealtime()
+        sessionUploadBytes = 0L
+        sessionDownloadBytes = 0L
 
         try {
             NotificationManager.showNotification(currentConfig)
@@ -639,6 +645,8 @@ object V2RayServiceManager {
 
         NotificationManager.cancelNotification()
         startTime = 0
+        sessionUploadBytes = 0L
+        sessionDownloadBytes = 0L
 
         try {
             service.unregisterReceiver(mMsgReceive)
@@ -677,11 +685,13 @@ object V2RayServiceManager {
                 lastSampleTime = sampleTime
 
                 val uploadRate = if (hasBaseline) {
+                    sessionUploadBytes += uploadedBytes
                     TrafficRate.bytesPerSecond(uploadedBytes, elapsedMillis)
                 } else {
                     0L
                 }
                 val downloadRate = if (hasBaseline) {
+                    sessionDownloadBytes += downloadedBytes
                     TrafficRate.bytesPerSecond(downloadedBytes, elapsedMillis)
                 } else {
                     0L
@@ -691,7 +701,7 @@ object V2RayServiceManager {
                     MessageUtil.sendMsg2UI(
                         targetService,
                         AppConfig.MSG_TRAFFIC_STATS,
-                        longArrayOf(uploadRate, downloadRate)
+                        longArrayOf(uploadRate, downloadRate, sessionUploadBytes, sessionDownloadBytes)
                     )
                     lastSentZero = isZero
                 }
