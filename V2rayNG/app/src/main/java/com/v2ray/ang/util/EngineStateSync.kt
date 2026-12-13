@@ -6,11 +6,19 @@ import com.v2ray.ang.dto.EngineRuntimeSnapshot
 object EngineStateSync {
     const val STARTUP_GRACE_MS = 15_000L
     const val PRE_PID_GRACE_MS = 5_000L
+    const val HEARTBEAT_FRESH_MS = 10_000L
 
     data class ReconciliationResult(
         val state: ConnectionState,
         val timedOutStartup: Boolean = false
     )
+
+    fun isHeartbeatFresh(snapshot: EngineRuntimeSnapshot, nowElapsedMs: Long): Boolean {
+        if (snapshot.state != ConnectionState.CONNECTED || snapshot.pid <= 0 || snapshot.updatedAtElapsed <= 0L) {
+            return false
+        }
+        return (nowElapsedMs - snapshot.updatedAtElapsed) in 0L..HEARTBEAT_FRESH_MS
+    }
 
     fun isSnapshotAlive(
         snapshot: EngineRuntimeSnapshot,

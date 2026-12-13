@@ -157,4 +157,45 @@ class EngineStateSyncTest {
         assertEquals(emptyMap<String, String>(), decoded?.profile?.wsHeaders)
         assertEquals("edge.example.com:443", decoded?.details?.endpoint)
     }
+
+    @Test
+    fun checksHeartbeatFreshnessWindow() {
+        val connected = EngineRuntimeSnapshot(
+            state = ConnectionState.CONNECTED,
+            pid = 4242,
+            startTime = 1_000L,
+            updatedAtElapsed = 5_000L
+        )
+        assertTrue(EngineStateSync.isHeartbeatFresh(connected, nowElapsedMs = 5_000L))
+        assertTrue(
+            EngineStateSync.isHeartbeatFresh(
+                connected,
+                nowElapsedMs = 5_000L + EngineStateSync.HEARTBEAT_FRESH_MS
+            )
+        )
+        assertFalse(
+            EngineStateSync.isHeartbeatFresh(
+                connected,
+                nowElapsedMs = 5_000L + EngineStateSync.HEARTBEAT_FRESH_MS + 1L
+            )
+        )
+        assertFalse(
+            EngineStateSync.isHeartbeatFresh(
+                connected.copy(state = ConnectionState.CONNECTING),
+                nowElapsedMs = 6_000L
+            )
+        )
+        assertFalse(
+            EngineStateSync.isHeartbeatFresh(
+                connected.copy(state = ConnectionState.DISCONNECTED),
+                nowElapsedMs = 6_000L
+            )
+        )
+        assertFalse(
+            EngineStateSync.isHeartbeatFresh(
+                connected.copy(pid = 0),
+                nowElapsedMs = 6_000L
+            )
+        )
+    }
 }

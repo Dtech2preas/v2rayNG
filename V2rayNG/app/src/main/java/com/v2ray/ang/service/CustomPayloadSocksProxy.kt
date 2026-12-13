@@ -7,23 +7,37 @@ import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.dto.ProfileItem
 import com.v2ray.ang.util.ProxyEndpoint
 import com.v2ray.ang.util.ProxyPayload
+import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ExecutorCompletionService
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 object CustomPayloadSocksProxy {
     private const val CONNECT_TIMEOUT_MS = 10_000
     private const val RESPONSE_TIMEOUT_MS = 10_000
+    private const val HALF_CLOSE_DRAIN_MS = 5_000L
     private const val MAX_RESPONSE_HEADER_BYTES = 32 * 1024
+    private const val HEADER_BUFFER_SIZE = 8 * 1024
+    private const val RELAY_BUFFER_SIZE = 16 * 1024
+    private const val MAX_HANDLER_THREADS = 32
+    private const val MAX_RELAY_THREADS = 32
+    private const val THREAD_KEEP_ALIVE_SEC = 30L
     private const val SOCKS_VERSION = 5
 
     @Volatile
@@ -52,7 +66,8 @@ object CustomPayloadSocksProxy {
         session.running.set(false)
         runCatching { session.server.close() }
         session.sockets.forEach { runCatching { it.close() } }
-        session.workers.shutdownNow()
+        session.handlerWorkers.shutdownNow()
+        session.relayWorkers.shutdownNow()
     }
 
     private fun acceptConnections(session: Session) {
@@ -64,7 +79,13 @@ object CustomPayloadSocksProxy {
                     return
                 }
                 session.sockets.add(client)
-                session.workers.execute { handleConnection(client, session) }
+                try {
+                    session.handlerWorkers.execute { handleConnection(client, session) }
+                } catch (e: RejectedExecutionException) {
+                    Log.w(AppConfig.TAG, "Custom payload proxy saturated; rejecting connection", e)
+                    session.sockets.remove(client)
+                    runCatching { client.close() }
+                }
             } catch (e: IOException) {
                 if (session.running.get()) {
                     Log.e(AppConfig.TAG, "Custom payload proxy accept failed", e)
@@ -150,7 +171,8 @@ object CustomPayloadSocksProxy {
                 flush()
             }
 
-            val responseHeader = readResponseHeader(upstream)
+            val remoteInput = BufferedInputStream(upstream.getInputStream(), HEADER_BUFFER_SIZE)
+            val responseHeader = readResponseHeader(remoteInput)
             val statusLine = responseHeader.lineSequence().firstOrNull().orEmpty()
             if (BuildConfig.DEBUG) {
                 Log.d(AppConfig.DEBUG_TAG, "Upstream HTTP status line: $statusLine")
@@ -165,7 +187,7 @@ object CustomPayloadSocksProxy {
             client.soTimeout = 0
             sendSocksReply(output, 0)
             socksReplySent = true
-            relay(client, upstream, session)
+            relay(client, upstream, remoteInput, session)
         } catch (e: IOException) {
             if (BuildConfig.DEBUG && dialStartedAt > 0L) {
                 Log.w(
@@ -214,8 +236,7 @@ object CustomPayloadSocksProxy {
         }
     }
 
-    private fun readResponseHeader(socket: Socket): String {
-        val input = socket.getInputStream()
+    private fun readResponseHeader(input: InputStream): String {
         val bytes = ByteArrayOutputStream()
         var matched = 0
         val terminator = byteArrayOf('\r'.code.toByte(), '\n'.code.toByte(), '\r'.code.toByte(), '\n'.code.toByte())
@@ -263,26 +284,49 @@ object CustomPayloadSocksProxy {
         output.flush()
     }
 
-    private fun relay(client: Socket, remote: Socket, session: Session) {
-        val completions = ExecutorCompletionService<Unit>(session.workers)
-        completions.submit {
-            client.getInputStream().copyTo(remote.getOutputStream())
-            remote.shutdownOutput()
-            Unit
-        }
-        completions.submit {
-            remote.getInputStream().copyTo(client.getOutputStream())
-            client.shutdownOutput()
-            Unit
+    private fun relay(client: Socket, remote: Socket, remoteInput: InputStream, session: Session) {
+        val remoteToClient = session.relayWorkers.submit<Unit> {
+            try {
+                copyStream(remoteInput, client.getOutputStream())
+                runCatching { client.shutdownOutput() }
+            } catch (e: IOException) {
+                runCatching { client.close() }
+                runCatching { remote.close() }
+                throw e
+            }
         }
         try {
-            completions.take().get()
+            try {
+                copyStream(client.getInputStream(), remote.getOutputStream())
+                runCatching { remote.shutdownOutput() }
+            } catch (e: IOException) {
+                runCatching { client.close() }
+                runCatching { remote.close() }
+                throw e
+            }
+            remoteToClient.get(HALF_CLOSE_DRAIN_MS, TimeUnit.MILLISECONDS)
+        } catch (e: TimeoutException) {
+            Log.w(AppConfig.TAG, "Custom payload stream half-close drain timed out", e)
+            remoteToClient.cancel(true)
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            remoteToClient.cancel(true)
         } catch (e: Exception) {
             Log.w(AppConfig.TAG, "Custom payload stream relay ended", e)
         } finally {
             runCatching { client.close() }
             runCatching { remote.close() }
         }
+    }
+
+    private fun copyStream(input: InputStream, output: OutputStream) {
+        val buffer = ByteArray(RELAY_BUFFER_SIZE)
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            output.write(buffer, 0, read)
+        }
+        output.flush()
     }
 
     private fun formatHostPort(host: String, port: Int): String {
@@ -303,6 +347,26 @@ object CustomPayloadSocksProxy {
         }
     }
 
+    private fun newBoundedExecutor(maxThreads: Int, prefix: String): ThreadPoolExecutor {
+        val threadIndex = AtomicInteger(1)
+        val factory = ThreadFactory { runnable ->
+            Thread(runnable, "$prefix-${threadIndex.getAndIncrement()}").apply {
+                isDaemon = true
+            }
+        }
+        return ThreadPoolExecutor(
+            maxThreads,
+            maxThreads,
+            THREAD_KEEP_ALIVE_SEC,
+            TimeUnit.SECONDS,
+            LinkedBlockingQueue(maxThreads * 2),
+            factory,
+            ThreadPoolExecutor.AbortPolicy()
+        ).apply {
+            allowCoreThreadTimeOut(true)
+        }
+    }
+
     private class Session(
         val profile: ProfileItem,
         val payload: String,
@@ -312,6 +376,7 @@ object CustomPayloadSocksProxy {
     ) {
         val running = AtomicBoolean(true)
         val sockets = ConcurrentHashMap.newKeySet<Socket>()
-        val workers = Executors.newCachedThreadPool()
+        val handlerWorkers = newBoundedExecutor(MAX_HANDLER_THREADS, "custom-payload-handler")
+        val relayWorkers = newBoundedExecutor(MAX_RELAY_THREADS, "custom-payload-relay")
     }
 }

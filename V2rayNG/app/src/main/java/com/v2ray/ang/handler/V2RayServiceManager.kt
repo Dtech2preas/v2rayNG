@@ -33,6 +33,7 @@ import go.Seq
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -59,6 +60,7 @@ object V2RayServiceManager {
 
     private val coreController: CoreController = Libv2ray.newCoreController(CoreCallback())
     private val mMsgReceive = ReceiveMessageHandler()
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile
     private var currentConfig: ProfileItem? = null
     @Volatile
@@ -157,11 +159,16 @@ object V2RayServiceManager {
             return snapshot
         }
 
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (EngineStateSync.isHeartbeatFresh(snapshot, nowElapsed)) {
+            return snapshot
+        }
+
         val serviceAlive = isDaemonServiceRunning(context, snapshot.pid)
         val alive = EngineStateSync.isSnapshotAlive(
             snapshot = snapshot,
             serviceRunningInOs = serviceAlive,
-            nowElapsedMs = SystemClock.elapsedRealtime()
+            nowElapsedMs = nowElapsed
         )
         if (!alive) {
             val disconnected = EngineRuntimeSnapshot(
@@ -456,7 +463,8 @@ object V2RayServiceManager {
 
     private fun startTimeMonitor(context: Context) {
         timeMonitorJob?.cancel()
-        timeMonitorJob = CoroutineScope(Dispatchers.IO).launch {
+        timeMonitorJob = serviceScope.launch {
+            var heartbeatTicks = 0
             while (isActive && coreController.isRunning) {
                 delay(1000)
                 var balance = MmkvManager.getTimeBalance()
@@ -470,6 +478,23 @@ object V2RayServiceManager {
                         stopVService(context)
                     }
                     break
+                }
+
+                if (++heartbeatTicks >= 5) {
+                    heartbeatTicks = 0
+                    if (isServiceConnected && !isRestartingCore) {
+                        MmkvManager.encodeEngineRuntimeSnapshot(
+                            EngineRuntimeSnapshot(
+                                state = ConnectionState.CONNECTED,
+                                pid = Process.myPid(),
+                                startTime = startTime,
+                                statusMessage = null,
+                                profile = currentConfig,
+                                details = runningConnectionDetails,
+                                updatedAtElapsed = SystemClock.elapsedRealtime()
+                            )
+                        )
+                    }
                 }
             }
         }
@@ -582,7 +607,7 @@ object V2RayServiceManager {
         timeMonitorJob?.cancel()
         if (coreController.isRunning) {
             if (stopLoopJob?.isActive != true) {
-                stopLoopJob = CoroutineScope(Dispatchers.IO).launch {
+                stopLoopJob = serviceScope.launch {
                     try {
                         coreController.stopLoop()
                     } catch (e: Exception) {
@@ -628,16 +653,23 @@ object V2RayServiceManager {
     private fun startUiTrafficJob(service: Service?) {
         val targetService = service ?: getService() ?: return
         if (uiTrafficJob?.isActive == true) return
-        uiTrafficJob = CoroutineScope(Dispatchers.IO).launch {
+        uiTrafficJob = serviceScope.launch {
             var lastSampleTime = SystemClock.elapsedRealtime()
             var hasBaseline = false
+            var cachedConfig: ProfileItem? = null
+            var cachedTags: List<String> = emptyList()
+            var lastSentZero = false
             while (isActive && coreController.isRunning && uiVisible) {
-                val tags = currentConfig?.getAllOutboundTags().orEmpty()
-                    .filterNot { it == AppConfig.TAG_BLOCKED }
-                val uploadedBytes = tags.sumOf { tag ->
+                val activeConfig = currentConfig
+                if (activeConfig !== cachedConfig) {
+                    cachedConfig = activeConfig
+                    cachedTags = activeConfig?.getAllOutboundTags().orEmpty()
+                        .filterNot { it == AppConfig.TAG_BLOCKED }
+                }
+                val uploadedBytes = cachedTags.sumOf { tag ->
                     queryStats(tag, AppConfig.UPLINK).coerceAtLeast(0L)
                 }
-                val downloadedBytes = tags.sumOf { tag ->
+                val downloadedBytes = cachedTags.sumOf { tag ->
                     queryStats(tag, AppConfig.DOWNLINK).coerceAtLeast(0L)
                 }
                 val sampleTime = SystemClock.elapsedRealtime()
@@ -654,11 +686,15 @@ object V2RayServiceManager {
                 } else {
                     0L
                 }
-                MessageUtil.sendMsg2UI(
-                    targetService,
-                    AppConfig.MSG_TRAFFIC_STATS,
-                    longArrayOf(uploadRate, downloadRate)
-                )
+                val isZero = uploadRate == 0L && downloadRate == 0L
+                if (!isZero || !lastSentZero) {
+                    MessageUtil.sendMsg2UI(
+                        targetService,
+                        AppConfig.MSG_TRAFFIC_STATS,
+                        longArrayOf(uploadRate, downloadRate)
+                    )
+                    lastSentZero = isZero
+                }
                 hasBaseline = true
                 delay(1_000L)
             }
@@ -690,7 +726,7 @@ object V2RayServiceManager {
             return
         }
 
-        CoroutineScope(Dispatchers.IO).launch {
+        serviceScope.launch {
             val service = getService() ?: return@launch
             var time = -1L
             var errorMessage = ""

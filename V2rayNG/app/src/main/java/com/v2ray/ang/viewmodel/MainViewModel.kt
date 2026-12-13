@@ -16,6 +16,7 @@ import com.v2ray.ang.AngApplication
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.dto.ConnectionState
+import com.v2ray.ang.dto.EngineRuntimeSnapshot
 import com.v2ray.ang.dto.ProfileItem
 import com.v2ray.ang.dto.ServersCache
 import com.v2ray.ang.extension.serializable
@@ -35,6 +36,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Collections
@@ -179,8 +181,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun synchronizeEngineState(force: Boolean = false) {
-        val nowElapsed = SystemClock.elapsedRealtime()
         val snapshot = V2RayServiceManager.resolveRuntimeSnapshot(getApplication())
+        applyRuntimeSnapshot(snapshot, force)
+    }
+
+    suspend fun synchronizeEngineStateAsync(force: Boolean = false) {
+        val snapshot = withContext(Dispatchers.IO) {
+            V2RayServiceManager.resolveRuntimeSnapshot(getApplication())
+        }
+        applyRuntimeSnapshot(snapshot, force)
+    }
+
+    private fun applyRuntimeSnapshot(snapshot: EngineRuntimeSnapshot, force: Boolean) {
+        val nowElapsed = SystemClock.elapsedRealtime()
         when (snapshot.state) {
             ConnectionState.CONNECTED -> {
                 if (isRestarting && !force) return
@@ -234,19 +247,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun startTimePolling() {
         timePollJob?.cancel()
         timePollJob = viewModelScope.launch(Dispatchers.IO) {
-            while (true) {
+            var lastFormatted: String? = null
+            while (isActive) {
                 val balance = MmkvManager.getTimeBalance()
                 val seconds = balance / 1000
                 val h = seconds / 3600
                 val m = (seconds % 3600) / 60
                 val s = seconds % 60
                 val timeStr = String.format("%02d:%02d:%02d", h, m, s)
-                remainingTime.postValue(
-                    getApplication<Application>().getString(R.string.home_time_left, timeStr)
-                )
+                val formatted = getApplication<Application>().getString(R.string.home_time_left, timeStr)
+                if (formatted != lastFormatted) {
+                    lastFormatted = formatted
+                    remainingTime.postValue(formatted)
+                }
                 delay(1000)
             }
         }
+    }
+
+    fun stopTimePolling() {
+        timePollJob?.cancel()
+        timePollJob = null
     }
 
     /**

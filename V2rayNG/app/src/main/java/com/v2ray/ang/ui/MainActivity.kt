@@ -180,9 +180,6 @@ class MainActivity : BaseActivity() {
 
         // Check for first run universal update
         mainViewModel.checkFirstRun()
-
-        // Start polling time
-        mainViewModel.startTimePolling()
     }
 
     private fun openAd(forReward: Boolean) {
@@ -219,11 +216,35 @@ class MainActivity : BaseActivity() {
     override fun onStart() {
         super.onStart()
         mainViewModel.setUiVisible(true)
+        mainViewModel.startTimePolling()
+        when (mainViewModel.connectionState.value) {
+            ConnectionState.CONNECTED -> {
+                if (binding.viewPulse.animation == null) {
+                    binding.viewPulse.startAnimation(pulseAnimation)
+                }
+                val startTime = mainViewModel.sessionStartTime.value ?: 0L
+                if (startTime > 0L) {
+                    binding.chronometer.base = startTime
+                }
+                binding.chronometer.start()
+            }
+            ConnectionState.CONNECTING -> {
+                if (binding.viewPulse.animation == null) {
+                    binding.viewPulse.startAnimation(pulseAnimation)
+                }
+            }
+            else -> Unit
+        }
         engineStateMonitorJob?.cancel()
         engineStateMonitorJob = lifecycleScope.launch {
             while (isActive) {
-                mainViewModel.synchronizeEngineState()
-                delay(1_000L)
+                mainViewModel.synchronizeEngineStateAsync()
+                val pollIntervalMs = if (mainViewModel.connectionState.value == ConnectionState.CONNECTING) {
+                    1_000L
+                } else {
+                    3_000L
+                }
+                delay(pollIntervalMs)
             }
         }
     }
@@ -231,6 +252,9 @@ class MainActivity : BaseActivity() {
     override fun onStop() {
         engineStateMonitorJob?.cancel()
         engineStateMonitorJob = null
+        mainViewModel.stopTimePolling()
+        binding.viewPulse.clearAnimation()
+        binding.chronometer.stop()
         mainViewModel.setUiVisible(false)
         super.onStop()
     }
