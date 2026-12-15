@@ -27,11 +27,20 @@ class ServerPickerAdapter(
 ) : RecyclerView.Adapter<ServerPickerAdapter.ServerViewHolder>() {
     private var allProfiles = emptyList<ServersCache>()
     private var visibleProfiles = emptyList<ServersCache>()
+    private var selectedGuid: String? = MmkvManager.getSelectServer()
     private var query = ""
 
     fun submitProfiles(profiles: List<ServersCache>) {
         allProfiles = profiles
+        selectedGuid = MmkvManager.getSelectServer()
         filter(query)
+    }
+
+    fun notifyServerUpdated(guid: String) {
+        val index = visibleProfiles.indexOfFirst { it.guid == guid }
+        if (index >= 0) {
+            notifyItemChanged(index)
+        }
     }
 
     fun filter(value: String) {
@@ -72,7 +81,7 @@ class ServerPickerAdapter(
             profile.configType.name
         )
         holder.binding.tvServerSelected.visibility =
-            if (item.guid == MmkvManager.getSelectServer()) View.VISIBLE else View.GONE
+            if (item.guid == selectedGuid) View.VISIBLE else View.GONE
 
         val affiliation = MmkvManager.decodeServerAffiliationInfo(item.guid)
         val delay = affiliation?.testDelayMillis ?: 0L

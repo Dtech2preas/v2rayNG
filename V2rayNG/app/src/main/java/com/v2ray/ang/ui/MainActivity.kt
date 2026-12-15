@@ -21,15 +21,11 @@ import android.view.animation.RotateAnimation
 import android.view.animation.ScaleAnimation
 import android.widget.EditText
 import android.widget.HorizontalScrollView
-import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.appcompat.app.ActionBarDrawerToggle
 import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.widget.SearchView
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.content.ContextCompat
-import androidx.core.view.GravityCompat
 import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -210,9 +206,6 @@ class MainActivity : BaseActivity() {
             openAd(true)
         }
 
-        // Lock Drawer
-        binding.drawerLayout.setDrawerLockMode(androidx.drawerlayout.widget.DrawerLayout.LOCK_MODE_LOCKED_CLOSED)
-
         setupViewModel()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -240,7 +233,7 @@ class MainActivity : BaseActivity() {
 
     override fun onResume() {
         super.onResume()
-        mainViewModel.reloadServerList()
+        mainViewModel.reloadServerListAsync()
         updateActiveProfile()
 
         if (waitingForReward) {
@@ -249,6 +242,7 @@ class MainActivity : BaseActivity() {
             if (elapsed >= 10000) { // 10 seconds
                 val current = MmkvManager.getTimeBalance()
                 MmkvManager.setTimeBalance(current + 3600000) // +1 hour
+                mainViewModel.refreshRemainingTime()
                 toast("Reward Added: +1 Hour")
             } else {
                 toast("Please watch the ad for more than 10 seconds to get a reward.")
@@ -371,6 +365,9 @@ class MainActivity : BaseActivity() {
         mainViewModel.updateListAction.observe(this) {
             refreshServerPicker()
             updateActiveProfile()
+        }
+        mainViewModel.serverPingUpdated.observe(this) { guid ->
+            serverPickerAdapter?.notifyServerUpdated(guid)
         }
         mainViewModel.updateTestResultAction.observe(this) { setTestState(it) }
         mainViewModel.connectionProbeResult.observe(this) { result ->
@@ -671,8 +668,7 @@ class MainActivity : BaseActivity() {
             toast(R.string.connection_test_testing)
         }
         btnSortFastest.setOnClickListener {
-            mainViewModel.sortByTestResults()
-            mainViewModel.reloadServerList()
+            mainViewModel.sortByTestResultsAsync()
         }
         search.addTextChangedListener(object : android.text.TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -868,7 +864,7 @@ class MainActivity : BaseActivity() {
             .setMessage(R.string.server_picker_delete_confirmation)
             .setPositiveButton(R.string.server_picker_delete) { _, _ ->
                 mainViewModel.removeServer(guid)
-                mainViewModel.reloadServerList()
+                mainViewModel.reloadServerListAsync()
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
@@ -888,7 +884,7 @@ class MainActivity : BaseActivity() {
                 toastError(R.string.home_payload_proxy_save_failed)
                 return false
             }
-            mainViewModel.reloadServerList()
+            mainViewModel.reloadServerListAsync()
             return true
         } catch (e: Exception) {
             Log.e(AppConfig.TAG, "Failed to save server profile", e)
@@ -1113,15 +1109,15 @@ class MainActivity : BaseActivity() {
                     when {
                         count > 0 && countSub > 0 -> {
                             toastSuccess(getString(R.string.import_summary_profiles_and_subscriptions, count, countSub))
-                            mainViewModel.reloadServerList()
+                            mainViewModel.reloadServerListAsync()
                         }
                         count > 0 -> {
                             toastSuccess(getString(R.string.import_summary_profiles, count))
-                            mainViewModel.reloadServerList()
+                            mainViewModel.reloadServerListAsync()
                         }
                         countSub > 0 -> {
                             toastSuccess(getString(R.string.import_summary_subscriptions, countSub))
-                            mainViewModel.reloadServerList()
+                            mainViewModel.reloadServerListAsync()
                         }
                         else -> toastError(R.string.import_summary_none)
                     }

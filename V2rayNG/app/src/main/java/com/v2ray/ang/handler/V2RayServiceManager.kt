@@ -79,6 +79,7 @@ object V2RayServiceManager {
     private var networkRestartJob: Job? = null
     private val trafficLock = Any()
     private var trafficJob: Job? = null
+    @Volatile
     private var uiVisible = false
     private var trafficSnapshotRequested = false
     private var screenInteractive = false
@@ -470,15 +471,27 @@ object V2RayServiceManager {
     private fun startTimeMonitor(context: Context) {
         timeMonitorJob?.cancel()
         timeMonitorJob = serviceScope.launch {
-            var heartbeatTicks = 0
+            var knownBalance = MmkvManager.getTimeBalance()
+            var lastTickElapsed = SystemClock.elapsedRealtime()
+            var lastHeartbeatElapsed = lastTickElapsed
             while (isActive && coreController.isRunning) {
-                delay(1000)
-                var balance = MmkvManager.getTimeBalance()
-                balance -= 1000
-                if (balance < 0) balance = 0
+                val tickIntervalMs = if (uiVisible) {
+                    1_000L
+                } else {
+                    minOf(5_000L, knownBalance.coerceAtLeast(1_000L))
+                }
+                delay(tickIntervalMs)
+                if (!isActive || !coreController.isRunning) break
+
+                val nowElapsed = SystemClock.elapsedRealtime()
+                val elapsed = (nowElapsed - lastTickElapsed).coerceAtLeast(0L)
+                lastTickElapsed = nowElapsed
+
+                val balance = (MmkvManager.getTimeBalance() - elapsed).coerceAtLeast(0L)
+                knownBalance = balance
                 MmkvManager.setTimeBalance(balance)
 
-                if (balance <= 0) {
+                if (balance <= 0L) {
                     launch(Dispatchers.Main) {
                         context.toast("Time Expired")
                         stopVService(context)
@@ -486,8 +499,8 @@ object V2RayServiceManager {
                     break
                 }
 
-                if (++heartbeatTicks >= 5) {
-                    heartbeatTicks = 0
+                if (nowElapsed - lastHeartbeatElapsed >= 5_000L) {
+                    lastHeartbeatElapsed = nowElapsed
                     if (isServiceConnected && !isRestartingCore) {
                         MmkvManager.encodeEngineRuntimeSnapshot(
                             EngineRuntimeSnapshot(
@@ -497,7 +510,7 @@ object V2RayServiceManager {
                                 statusMessage = null,
                                 profile = currentConfig,
                                 details = runningConnectionDetails,
-                                updatedAtElapsed = SystemClock.elapsedRealtime()
+                                updatedAtElapsed = nowElapsed
                             )
                         )
                     }

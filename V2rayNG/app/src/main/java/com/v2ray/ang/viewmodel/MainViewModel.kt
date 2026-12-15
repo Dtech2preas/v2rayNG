@@ -38,6 +38,8 @@ import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.util.Collections
 
@@ -55,6 +57,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val trafficSpeed by lazy { MutableLiveData(0L to 0L) }
     val sessionTrafficTotal by lazy { MutableLiveData(0L to 0L) }
     val updateListAction by lazy { MutableLiveData<Int>() }
+    val serverPingUpdated by lazy { MutableLiveData<String>() }
     val updateTestResultAction by lazy { MutableLiveData<String>() }
     val universalUpdateStatus by lazy { MutableLiveData<String>() }
     val remainingTime by lazy { MutableLiveData<String>() }
@@ -62,6 +65,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val connectionProbeResult by lazy { MutableLiveData<Boolean?>() }
     private val tcpingTestScope by lazy { CoroutineScope(Dispatchers.IO) }
     private var timePollJob: Job? = null
+    private var reloadJob: Job? = null
+    @Volatile
+    private var lastFormattedRemainingTime: String? = null
     private var isRestarting = false
     private var pendingConnectDeadlineMs = 0L
     private var isListening = false
@@ -137,6 +143,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 if (connectionState.value != ConnectionState.CONNECTED) {
                     connectionState.value = ConnectionState.CONNECTED
+                    if (uiVisible) {
+                        startTimePolling()
+                    }
                 }
             }
 
@@ -158,6 +167,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 if (connectionState.value != ConnectionState.CONNECTING) {
                     connectionState.value = ConnectionState.CONNECTING
+                    if (uiVisible) {
+                        stopTimePolling()
+                        refreshRemainingTime()
+                    }
                 }
             }
 
@@ -184,6 +197,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 if (connectionState.value != ConnectionState.DISCONNECTED) {
                     connectionState.value = ConnectionState.DISCONNECTED
+                    if (uiVisible) {
+                        stopTimePolling()
+                        refreshRemainingTime()
+                    }
                 }
             }
         }
@@ -248,28 +265,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         isListening = false
         tcpingTestScope.coroutineContext[Job]?.cancelChildren()
         timePollJob?.cancel()
+        reloadJob?.cancel()
         SpeedtestManager.closeAllTcpSockets()
         Log.i(AppConfig.TAG, "Main ViewModel is cleared")
         super.onCleared()
     }
 
+    fun refreshRemainingTime() {
+        viewModelScope.launch(Dispatchers.IO) {
+            postRemainingTimeIfChanged(MmkvManager.getTimeBalance())
+        }
+    }
+
     fun startTimePolling() {
         timePollJob?.cancel()
         timePollJob = viewModelScope.launch(Dispatchers.IO) {
-            var lastFormatted: String? = null
-            while (isActive) {
-                val balance = MmkvManager.getTimeBalance()
-                val seconds = balance / 1000
-                val h = seconds / 3600
-                val m = (seconds % 3600) / 60
-                val s = seconds % 60
-                val timeStr = String.format("%02d:%02d:%02d", h, m, s)
-                val formatted = getApplication<Application>().getString(R.string.home_time_left, timeStr)
-                if (formatted != lastFormatted) {
-                    lastFormatted = formatted
-                    remainingTime.postValue(formatted)
-                }
-                delay(1000)
+            postRemainingTimeIfChanged(MmkvManager.getTimeBalance())
+            while (isActive && connectionState.value == ConnectionState.CONNECTED) {
+                delay(1_000L)
+                postRemainingTimeIfChanged(MmkvManager.getTimeBalance())
             }
         }
     }
@@ -279,13 +293,57 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         timePollJob = null
     }
 
+    private fun postRemainingTimeIfChanged(balance: Long) {
+        val seconds = balance.coerceAtLeast(0L) / 1000L
+        val h = seconds / 3600L
+        val m = (seconds % 3600L) / 60L
+        val s = seconds % 60L
+        val timeStr = String.format("%02d:%02d:%02d", h, m, s)
+        val formatted = getApplication<Application>().getString(R.string.home_time_left, timeStr)
+        if (formatted != lastFormattedRemainingTime) {
+            lastFormattedRemainingTime = formatted
+            remainingTime.postValue(formatted)
+        }
+    }
+
     /**
      * Reloads the server list.
      */
     fun reloadServerList() {
+        reloadJob?.cancel()
         serverList = MmkvManager.decodeServerList()
         updateCache()
         updateListAction.value = -1
+    }
+
+    /**
+     * Reloads the server list off the main thread to keep UI transitions smooth.
+     */
+    fun reloadServerListAsync() {
+        reloadJob?.cancel()
+        val activeSubscriptionId = subscriptionId
+        val activeFilter = keywordFilter.lowercase()
+        reloadJob = viewModelScope.launch(Dispatchers.IO) {
+            val decodedList = MmkvManager.decodeServerList()
+            val builtCache = ArrayList<ServersCache>(decodedList.size)
+            for (guid in decodedList) {
+                val profile = MmkvManager.decodeServerConfig(guid) ?: continue
+                if (activeSubscriptionId.isNotEmpty() && activeSubscriptionId != profile.subscriptionId) {
+                    continue
+                }
+                if (activeFilter.isEmpty() || profile.remarks.lowercase().contains(activeFilter)) {
+                    builtCache.add(ServersCache(guid, profile))
+                }
+            }
+            withContext(Dispatchers.Main) {
+                serverList = decodedList
+                synchronized(this@MainViewModel) {
+                    serversCache.clear()
+                    serversCache.addAll(builtCache)
+                }
+                updateListAction.value = -1
+            }
+        }
     }
 
     /**
@@ -407,7 +465,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             withContext(Dispatchers.Main) {
                 universalUpdateStatus.value = "" // Clear status when done
-                reloadServerList()
+                reloadServerListAsync()
                 MmkvManager.encodeSettings(AppConfig.PREF_UNIVERSAL_INIT, true)
             }
         }
@@ -445,20 +503,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun testAllTcping() {
         tcpingTestScope.coroutineContext[Job]?.cancelChildren()
         SpeedtestManager.closeAllTcpSockets()
-        MmkvManager.clearAllTestDelayResults(serversCache.map { it.guid }.toList())
-
         val serversCopy = serversCache.toList()
+        MmkvManager.clearAllTestDelayResults(serversCopy.map { it.guid })
+        updateListAction.value = -1
+
+        val concurrencyLimiter = Semaphore(MAX_CONCURRENT_TCPINGS)
         for (item in serversCopy) {
             item.profile.let { outbound ->
                 val serverAddress = outbound.server
                 val serverPort = outbound.serverPort?.toIntOrNull()
                 if (serverAddress != null && serverPort != null) {
                     tcpingTestScope.launch {
-                        val testResult = SpeedtestManager.tcping(serverAddress, serverPort)
-                        launch(Dispatchers.Main) {
-                            MmkvManager.encodeServerTestDelayMillis(item.guid, testResult)
-                            updateListAction.value = getPosition(item.guid)
+                        val testResult = concurrencyLimiter.withPermit {
+                            SpeedtestManager.tcping(serverAddress, serverPort)
                         }
+                        MmkvManager.encodeServerTestDelayMillis(item.guid, testResult)
+                        serverPingUpdated.postValue(item.guid)
                     }
                 }
             }
@@ -601,6 +661,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return count
     }
 
+    fun sortByTestResultsAsync() {
+        viewModelScope.launch(Dispatchers.IO) {
+            sortByTestResults()
+            withContext(Dispatchers.Main) {
+                reloadServerListAsync()
+            }
+        }
+    }
+
     /**
      * Sorts servers by their test results.
      */
@@ -736,9 +805,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 AppConfig.MSG_MEASURE_CONFIG_SUCCESS -> {
                     val resultPair = intent.serializable<Pair<String, Long>>("content") ?: return
                     MmkvManager.encodeServerTestDelayMillis(resultPair.first, resultPair.second)
-                    updateListAction.value = getPosition(resultPair.first)
+                    serverPingUpdated.value = resultPair.first
                 }
             }
         }
+    }
+
+    private companion object {
+        const val MAX_CONCURRENT_TCPINGS = 12
     }
 }
