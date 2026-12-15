@@ -30,7 +30,7 @@ import kotlinx.coroutines.*
 class SniScannerActivity : BaseActivity() {
 
     private lateinit var etConfig: EditText
-    private lateinit var etHosts: EditText
+    private lateinit var etServerAddresses: EditText
     private lateinit var btnStart: Button
     private lateinit var btnStop: Button
     private lateinit var tvResults: TextView
@@ -81,7 +81,7 @@ class SniScannerActivity : BaseActivity() {
         setContentView(R.layout.activity_sni_scanner)
 
         etConfig = findViewById(R.id.et_config)
-        etHosts = findViewById(R.id.et_hosts)
+        etServerAddresses = findViewById(R.id.et_server_addresses)
         btnStart = findViewById(R.id.btn_start)
         btnStop = findViewById(R.id.btn_stop)
         tvResults = findViewById(R.id.tv_results)
@@ -114,20 +114,20 @@ class SniScannerActivity : BaseActivity() {
         if (isScanning) return
 
         val configStr = etConfig.text.toString().trim()
-        val hostsStr = etHosts.text.toString().trim()
+        val addressesText = etServerAddresses.text.toString().trim()
 
         if (TextUtils.isEmpty(configStr)) {
             toast("Please enter a Base VLESS Config")
             return
         }
-        if (TextUtils.isEmpty(hostsStr)) {
-            toast("Please enter at least one Host")
+        if (addressesText.isEmpty()) {
+            toast(R.string.server_scanner_no_addresses)
             return
         }
 
         // Parse Base Config
         val baseProfile: ProfileItem? = if (configStr.startsWith(AppConfig.VLESS)) {
-             VlessFmt.parse(configStr)
+            runCatching { VlessFmt.parse(configStr) }.getOrNull()
         } else {
             null
         }
@@ -137,9 +137,9 @@ class SniScannerActivity : BaseActivity() {
             return
         }
 
-        val hosts = SniScannerUtil.parseHosts(hostsStr)
-        if (hosts.isEmpty()) {
-            toast("No valid hosts found")
+        val addresses = SniScannerUtil.parseServerAddresses(addressesText)
+        if (addresses == null) {
+            toast(R.string.server_scanner_invalid_addresses)
             return
         }
 
@@ -157,26 +157,26 @@ class SniScannerActivity : BaseActivity() {
         receiverRegistered = true
 
         scanJob = lifecycleScope.launch(Dispatchers.Main) {
-            appendLog("Starting Scan with ${hosts.size} hosts...")
+            appendLog("Starting scan with ${addresses.size} server addresses...")
 
-            for (host in hosts) {
+            for (address in addresses) {
                 if (!isScanning) break
 
-                appendLog("Testing host=$host sni=$host server=${baseProfile.server}:${baseProfile.serverPort}")
-                updateStatus(host, "Preparing...")
+                val currentProfile = SniScannerUtil.profileForServerCandidate(baseProfile, address)
+                val endpoint = currentProfile.getServerAddressAndPort()
+                appendLog("Testing server=$endpoint host=${currentProfile.host} sni=${currentProfile.sni}")
+                updateStatus(endpoint, "Preparing...")
                 delay(1000) // Visual Delay
-
-                val currentProfile = SniScannerUtil.profileForHostCandidate(baseProfile, host)
 
                 MmkvManager.encodeServerConfig(tempGuid, currentProfile)
                 MmkvManager.setSelectServer(tempGuid)
 
-                if (!stopScannerEngine(host)) {
+                if (!stopScannerEngine(endpoint)) {
                     appendLog("Could not stop the previous engine; ending scan.")
                     break
                 }
 
-                updateStatus(host, "Connecting...")
+                updateStatus(endpoint, "Connecting...")
                 connectedDeferred = CompletableDeferred()
                 if (!V2RayServiceManager.startVService(this@SniScannerActivity)) {
                     connectedDeferred?.complete(false)
@@ -187,10 +187,10 @@ class SniScannerActivity : BaseActivity() {
                 }
 
                 if (isConnected == true) {
-                    updateStatus(host, "Connected. Stabilizing...")
+                    updateStatus(endpoint, "Connected. Stabilizing...")
                     delay(2000) // Wait for key icon / stabilization
 
-                    updateStatus(host, "Pinging...")
+                    updateStatus(endpoint, "Pinging...")
                     pingResultDeferred = CompletableDeferred()
                     MessageUtil.sendMsg2Service(this@SniScannerActivity, AppConfig.MSG_MEASURE_DELAY, "")
 
@@ -199,19 +199,19 @@ class SniScannerActivity : BaseActivity() {
                     }
 
                     if (ping != null && ping >= 0) {
-                        updateStatus(host, "Success: ${ping}ms")
-                        tvResults.append("$host (${ping}ms)\n")
+                        updateStatus(endpoint, "Success: ${ping}ms")
+                        tvResults.append("$endpoint (${ping}ms)\n")
                     } else {
-                         updateStatus(host, "Ping Failed/Timeout")
+                        updateStatus(endpoint, "Ping Failed/Timeout")
                     }
                 } else {
-                    updateStatus(host, "Connection Failed")
+                    updateStatus(endpoint, "Connection Failed")
                 }
 
                 // Wait a bit to let user see result
                 delay(1000)
 
-                if (!stopScannerEngine(host)) {
+                if (!stopScannerEngine(endpoint)) {
                     appendLog("Could not stop the test engine; ending scan.")
                     break
                 }
@@ -224,10 +224,10 @@ class SniScannerActivity : BaseActivity() {
         }
     }
 
-    private suspend fun stopScannerEngine(host: String): Boolean {
+    private suspend fun stopScannerEngine(endpoint: String): Boolean {
         if (!V2RayServiceManager.isEngineActive(this)) return true
 
-        updateStatus(host, "Stopping engine...")
+        updateStatus(endpoint, "Stopping engine...")
         V2RayServiceManager.stopVService(this)
         return withTimeoutOrNull(10_000L) {
             while (V2RayServiceManager.isEngineActive(this@SniScannerActivity)) {
@@ -237,8 +237,8 @@ class SniScannerActivity : BaseActivity() {
         } == true
     }
 
-    private fun updateStatus(host: String, status: String) {
-        tvStatus.text = "Testing: $host\nStatus: $status"
+    private fun updateStatus(endpoint: String, status: String) {
+        tvStatus.text = "Testing server: $endpoint\nStatus: $status"
     }
 
     // Called from Receiver
@@ -288,7 +288,7 @@ class SniScannerActivity : BaseActivity() {
         btnStart.isEnabled = !scanning
         btnStop.isEnabled = scanning
         etConfig.isEnabled = !scanning
-        etHosts.isEnabled = !scanning
+        etServerAddresses.isEnabled = !scanning
     }
 
     private fun appendLog(msg: String) {

@@ -30,7 +30,7 @@
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="Host/SNI candidates (one per line)"
+        android:text="@string/server_scanner_addresses"
         android:textColor="@color/colorElectricBlue"
         android:textStyle="bold"
         android:layout_marginBottom="8dp"/>
@@ -38,16 +38,16 @@
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Each candidate is tested as both transport Host and TLS SNI. The VLESS server address stays unchanged."
+        android:text="@string/server_scanner_address_help"
         android:textColor="@color/colorTextSecondary"
         android:textSize="12sp"
         android:layout_marginBottom="8dp"/>
 
     <EditText
-        android:id="@+id/et_hosts"
+        android:id="@+id/et_server_addresses"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:hint="host-one.example\nhost-two.example"
+        android:hint="@string/server_scanner_address_hint"
         android:textColor="@color/colorTextPrimary"
         android:textColorHint="@color/colorTextSecondary"
         android:backgroundTint="@color/colorElectricBlue"
@@ -97,7 +97,7 @@
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="Working Hosts:"
+        android:text="@string/server_scanner_working_addresses"
         android:textColor="@color/colorPing"
         android:textStyle="bold"
         android:layout_marginBottom="8dp"/>

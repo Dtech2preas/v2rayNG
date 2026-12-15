@@ -9,13 +9,19 @@ import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.RecyclerView
 import com.v2ray.ang.R
 import com.v2ray.ang.databinding.ItemServerPickerBinding
+import com.v2ray.ang.dto.EConfigType
+import com.v2ray.ang.dto.ProfileItem
 import com.v2ray.ang.dto.ServersCache
 import com.v2ray.ang.handler.MmkvManager
 import java.util.Locale
 
+internal fun ProfileItem.hasEditableServerAddress(): Boolean =
+    configType != EConfigType.CUSTOM && configType != EConfigType.POLICYGROUP
+
 class ServerPickerAdapter(
     private val onSelect: (String) -> Unit,
-    private val onQuickEdit: (String) -> Unit,
+    private val onEditAddress: (String) -> Unit,
+    private val onEditIdentity: (String) -> Unit,
     private val onRename: (String) -> Unit,
     private val onDelete: (String) -> Unit
 ) : RecyclerView.Adapter<ServerPickerAdapter.ServerViewHolder>() {
@@ -83,24 +89,32 @@ class ServerPickerAdapter(
         holder.binding.serverItemRoot.setOnClickListener {
             onSelect(item.guid)
         }
-        holder.binding.serverItemRoot.setOnLongClickListener {
-            onQuickEdit(item.guid)
-            true
-        }
+        val canEditAddress = profile.hasEditableServerAddress()
+        holder.binding.serverItemRoot.setOnLongClickListener(
+            if (canEditAddress) View.OnLongClickListener {
+                onEditAddress(item.guid)
+                true
+            } else null
+        )
+        holder.binding.serverItemRoot.isLongClickable = canEditAddress
         holder.binding.btnServerActions.setOnClickListener { view ->
-            showActions(view, item.guid)
+            showActions(view, item.guid, canEditAddress)
         }
     }
 
-    private fun showActions(anchor: View, guid: String) {
+    private fun showActions(anchor: View, guid: String, canEditAddress: Boolean) {
         val context = anchor.context
         PopupMenu(context, anchor).apply {
-            menu.add(Menu.NONE, ACTION_EDIT_IDENTITY, 0, context.getString(R.string.server_picker_edit_identity))
-            menu.add(Menu.NONE, ACTION_RENAME, 1, context.getString(R.string.server_picker_rename))
-            menu.add(Menu.NONE, ACTION_DELETE, 2, context.getString(R.string.server_picker_delete))
+            if (canEditAddress) {
+                menu.add(Menu.NONE, ACTION_EDIT_ADDRESS, 0, context.getString(R.string.server_picker_edit_address))
+            }
+            menu.add(Menu.NONE, ACTION_EDIT_IDENTITY, 1, context.getString(R.string.server_picker_edit_identity))
+            menu.add(Menu.NONE, ACTION_RENAME, 2, context.getString(R.string.server_picker_rename))
+            menu.add(Menu.NONE, ACTION_DELETE, 3, context.getString(R.string.server_picker_delete))
             setOnMenuItemClickListener { item ->
                 when (item.itemId) {
-                    ACTION_EDIT_IDENTITY -> onQuickEdit(guid)
+                    ACTION_EDIT_ADDRESS -> onEditAddress(guid)
+                    ACTION_EDIT_IDENTITY -> onEditIdentity(guid)
                     ACTION_RENAME -> onRename(guid)
                     ACTION_DELETE -> onDelete(guid)
                     else -> return@setOnMenuItemClickListener false
@@ -118,5 +132,6 @@ class ServerPickerAdapter(
         const val ACTION_EDIT_IDENTITY = 1
         const val ACTION_RENAME = 2
         const val ACTION_DELETE = 3
+        const val ACTION_EDIT_ADDRESS = 4
     }
 }

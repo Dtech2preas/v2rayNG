@@ -56,6 +56,7 @@ import com.v2ray.ang.handler.AngConfigManager
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.V2RayServiceManager
 import com.v2ray.ang.util.ProxyPayload
+import com.v2ray.ang.util.ServerAddress
 import com.v2ray.ang.util.Utils
 import com.v2ray.ang.viewmodel.MainViewModel
 import kotlinx.coroutines.Dispatchers
@@ -150,6 +151,19 @@ class MainActivity : BaseActivity() {
 
         binding.btnSelectServer.setOnClickListener {
             showServerPicker()
+        }
+        binding.btnSelectServer.setOnLongClickListener {
+            val guid = MmkvManager.getSelectServer()
+            val selected = guid?.let { MmkvManager.decodeServerConfig(it) }
+            val snapshot = V2RayServiceManager.resolveRuntimeSnapshot(this)
+            val running = snapshot.profile.takeIf { snapshot.state == ConnectionState.CONNECTED }
+            val canEditShownProfile = selected != null && (running == null || running == selected ||
+                running == runCatching { ProxyPayload.toWebSocketProfile(selected) }.getOrNull())
+            if (guid != null && canEditShownProfile && showServerAddressDialog(guid)) {
+                return@setOnLongClickListener true
+            }
+            showServerPicker()
+            true
         }
 
         binding.btnAdvancedConnectionSettings.setOnClickListener {
@@ -630,7 +644,10 @@ class MainActivity : BaseActivity() {
                 selectServer(guid)
                 dialog.dismiss()
             },
-            onQuickEdit = { guid ->
+            onEditAddress = { guid ->
+                if (showServerAddressDialog(guid)) dialog.dismiss()
+            },
+            onEditIdentity = { guid ->
                 dialog.dismiss()
                 showServerIdentityDialog(guid)
             },
@@ -691,6 +708,51 @@ class MainActivity : BaseActivity() {
         if (V2RayServiceManager.isEngineRunning(this)) {
             restartSelectedServer(guid)
         }
+    }
+
+    private fun showServerAddressDialog(guid: String): Boolean {
+        val profile = MmkvManager.decodeServerConfig(guid) ?: return false
+        if (!profile.hasEditableServerAddress()) return false
+
+        val input = EditText(this).apply {
+            hint = getString(R.string.server_picker_address)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setSingleLine()
+            setText(profile.server)
+            selectAll()
+        }
+        val container = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            val padding = (20 * resources.displayMetrics.density).toInt()
+            setPadding(padding, 0, padding, padding)
+            addView(input)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.server_picker_edit_address)
+            .setMessage(getString(R.string.server_picker_address_port_unchanged, profile.serverPort.orEmpty()))
+            .setView(container)
+            .setPositiveButton(R.string.server_picker_save, null)
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val address = ServerAddress.normalize(input.text.toString())
+            if (address == null) {
+                input.error = getString(R.string.server_picker_invalid_address)
+                return@setOnClickListener
+            }
+            val current = MmkvManager.decodeServerConfig(guid)
+            if (current == null || !current.hasEditableServerAddress()) {
+                toastError(R.string.home_payload_proxy_save_failed)
+                return@setOnClickListener
+            }
+            if (current.server != address) {
+                if (!saveServerProfile(guid, current.copy(server = address))) return@setOnClickListener
+                updateActiveProfile()
+                restartSelectedServerIfActive(guid)
+            }
+            dialog.dismiss()
+        }
+        return true
     }
 
     private fun showServerIdentityDialog(guid: String) {
@@ -814,6 +876,8 @@ class MainActivity : BaseActivity() {
             val savedGuid = MmkvManager.encodeServerConfig(guid, profile)
             val savedProfile = MmkvManager.decodeServerConfig(savedGuid)
             if (savedProfile == null ||
+                savedProfile.server != profile.server ||
+                savedProfile.serverPort != profile.serverPort ||
                 savedProfile.sni != profile.sni ||
                 savedProfile.host != profile.host ||
                 savedProfile.remarks != profile.remarks

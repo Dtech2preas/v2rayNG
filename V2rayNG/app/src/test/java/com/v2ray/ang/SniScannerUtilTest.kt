@@ -4,17 +4,21 @@ import com.v2ray.ang.dto.EConfigType
 import com.v2ray.ang.dto.ProfileItem
 import com.v2ray.ang.util.SniScannerUtil
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class SniScannerUtilTest {
     @Test
-    fun parseHosts_removesBlankLinesAndDuplicates() {
+    fun parseServerAddresses_removesBlankLinesAndDuplicates() {
         assertEquals(
-            listOf("one.example", "two.example"),
-            SniScannerUtil.parseHosts(" one.example \n\none.example\ntwo.example ")
+            listOf("one.example", "203.0.113.8", "2001:db8::1"),
+            SniScannerUtil.parseServerAddresses(" one.example \n\none.example\n203.0.113.8\n[2001:db8::1]\n2001:db8::1 ")
         )
+    }
+
+    @Test
+    fun parseServerAddresses_rejectsAddressesWithPorts() {
+        assertNull(SniScannerUtil.parseServerAddresses("one.example\ntwo.example:443"))
     }
 
     @Test
@@ -32,22 +36,30 @@ class SniScannerUtilTest {
     }
 
     @Test
-    fun profileForHostCandidateKeepsServerAndAppliesHostAndSni() {
+    fun profileForServerCandidateChangesOnlyTheServerAddress() {
         val profile = ProfileItem.create(EConfigType.VLESS).apply {
-            server = "203.0.113.8"
+            remarks = "Base profile"
+            server = "base.example"
             serverPort = "443"
-            host = "old-host.example"
-            sni = "old-sni.example"
-            wsHeaders = mapOf("Host" to "old-header.example", "X-Test" to "preserved")
+            password = "71251618-e50d-4783-a6b2-bb16158d745c"
+            network = "ws"
+            host = "transport.example"
+            sni = "tls.example"
+            security = "tls"
+            path = "/vless-ws"
+            wsHeaders = mapOf("Host" to "header.example", "X-Test" to "preserved")
         }
 
-        val candidate = SniScannerUtil.profileForHostCandidate(profile, "new.example")
+        val first = SniScannerUtil.profileForServerCandidate(profile, "first.example")
+        val second = SniScannerUtil.profileForServerCandidate(profile, "203.0.113.8")
 
-        assertEquals("203.0.113.8", candidate.server)
-        assertEquals("443", candidate.serverPort)
-        assertEquals("new.example", candidate.host)
-        assertEquals("new.example", candidate.sni)
-        assertFalse(candidate.wsHeaders.keys.any { it.equals("Host", true) })
-        assertEquals("preserved", candidate.wsHeaders["X-Test"])
+        assertEquals("first.example", first.server)
+        assertEquals("203.0.113.8", second.server)
+        assertEquals("base.example", profile.server)
+        for (candidate in listOf(first, second)) {
+            assertEquals(profile, candidate.copy(server = profile.server))
+            assertEquals(profile.remarks, candidate.remarks)
+            assertEquals(profile.wsHeaders, candidate.wsHeaders)
+        }
     }
 }
