@@ -65,6 +65,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var isRestarting = false
     private var pendingConnectDeadlineMs = 0L
     private var isListening = false
+    private var uiVisible = false
 
     /**
      * Refer to the official documentation for [registerReceiver](https://developer.android.com/reference/androidx/core/content/ContextCompat#registerReceiver(android.content.Context,android.content.BroadcastReceiver,android.content.IntentFilter,int):
@@ -81,6 +82,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setUiVisible(visible: Boolean) {
+        uiVisible = visible
         MessageUtil.sendMsg2Service(getApplication(), AppConfig.MSG_UI_VISIBILITY, visible)
         if (visible) {
             synchronizeEngineState()
@@ -672,6 +674,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     getApplication<AngApplication>().toastSuccess(R.string.toast_services_success)
                     val snapshot = V2RayServiceManager.resolveRuntimeSnapshot(getApplication())
                     applyConnectionState(ConnectionState.CONNECTED, startTime = snapshot.startTime)
+                    MessageUtil.sendMsg2Service(getApplication(), AppConfig.MSG_UI_VISIBILITY, uiVisible)
                 }
 
                 AppConfig.MSG_STATE_START_FAILURE -> {

@@ -413,8 +413,7 @@ class MainActivity : BaseActivity() {
             updateTrafficUI(uploadRate, downloadRate)
         }
         mainViewModel.sessionTrafficTotal.observe(this) { (uploadBytes, downloadBytes) ->
-            binding.tvUploadTotal.text = formatByteSize(uploadBytes)
-            binding.tvDownloadTotal.text = formatByteSize(downloadBytes)
+            updateTrafficTotals(uploadBytes, downloadBytes)
         }
         mainViewModel.connectionState.observe(this) { state ->
             renderConnectionState(state)
@@ -493,8 +492,7 @@ class MainActivity : BaseActivity() {
                 binding.layoutTest.isFocusable = false
                 binding.layoutTest.alpha = 0.45f
                 updateTrafficUI(0L, 0L)
-                binding.tvUploadTotal.setText(R.string.home_session_total_placeholder)
-                binding.tvDownloadTotal.setText(R.string.home_session_total_placeholder)
+                updateTrafficTotals(0L, 0L)
                 updateConnectionStatus(
                     mainViewModel.connectionMessage.value?.takeIf { it.isNotBlank() }
                         ?: getString(R.string.connection_connecting)
@@ -517,8 +515,7 @@ class MainActivity : BaseActivity() {
                 binding.layoutTest.isFocusable = false
                 binding.layoutTest.alpha = 0.45f
                 updateTrafficUI(0L, 0L)
-                binding.tvUploadTotal.setText(R.string.home_session_total_placeholder)
-                binding.tvDownloadTotal.setText(R.string.home_session_total_placeholder)
+                updateTrafficTotals(0L, 0L)
                 updateConnectionStatus(
                     mainViewModel.connectionMessage.value?.takeIf { it.isNotBlank() }
                         ?: getString(R.string.connection_not_connected)
@@ -531,6 +528,12 @@ class MainActivity : BaseActivity() {
     private fun updateTrafficUI(uploadRate: Long, downloadRate: Long) {
         binding.tvUploadSpeed.text = getSpeedString(uploadRate)
         binding.tvDownloadSpeed.text = getSpeedString(downloadRate)
+    }
+
+    private fun updateTrafficTotals(uploadBytes: Long, downloadBytes: Long) {
+        binding.tvUploadTotal.text = formatByteSize(uploadBytes)
+        binding.tvDownloadTotal.text = formatByteSize(downloadBytes)
+        binding.tvSessionDataUsed.text = formatByteSize(uploadBytes + downloadBytes)
     }
 
     private fun getSpeedString(bytes: Long): String {

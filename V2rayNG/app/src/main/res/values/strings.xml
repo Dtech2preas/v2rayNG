@@ -52,6 +52,7 @@
     <string name="server_picker_test_all">Test All</string>
     <string name="server_picker_sort_fastest">Fastest</string>
     <string name="home_session_total_placeholder">0 B</string>
+    <string name="home_session_data_used">Total data used this session</string>
     <string name="home_action_edit_payload">Edit Payload</string>
     <string name="home_connect_first_to_ping">Connect first to test ping</string>
     <string name="home_cancelling_connection">Cancelled</string>

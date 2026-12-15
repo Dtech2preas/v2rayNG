@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.VpnService
+import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
@@ -73,16 +74,15 @@ object V2RayServiceManager {
     private var isStartingService = false
     @Volatile
     private var isRestartingCore = false
-    @Volatile
-    private var uiVisible = false
     var startTime: Long = 0
-    @Volatile
-    private var sessionUploadBytes: Long = 0L
-    @Volatile
-    private var sessionDownloadBytes: Long = 0L
     private var timeMonitorJob: Job? = null
     private var networkRestartJob: Job? = null
-    private var uiTrafficJob: Job? = null
+    private val trafficLock = Any()
+    private var trafficJob: Job? = null
+    private var uiVisible = false
+    private var trafficSnapshotRequested = false
+    private var screenInteractive = false
+    private var trafficProxyTags = listOf(AppConfig.TAG_PROXY)
 
     var serviceControl: SoftReference<ServiceControl>? = null
         set(value) {
@@ -244,15 +244,13 @@ object V2RayServiceManager {
         )
         MmkvManager.encodeEngineRuntimeSnapshot(snapshot)
         MessageUtil.sendMsg2UI(service, AppConfig.MSG_STATE_START_SUCCESS, "")
-        if (uiVisible) {
-            startUiTrafficJob(service)
-        }
+        startTrafficJob(service)
     }
 
     private fun markDisconnected(context: Context? = null, notifyUi: Boolean = true) {
         isServiceConnected = false
         isStartingService = false
-        stopUiTrafficJob()
+        stopTrafficJob()
         if (isRestartingCore) {
             MmkvManager.encodeEngineRuntimeSnapshot(
                 EngineRuntimeSnapshot(
@@ -438,13 +436,15 @@ object V2RayServiceManager {
         val activeConfig = ProxyPayload.toWebSocketProfile(config) ?: config
         currentConfig = activeConfig
         runningConnectionDetails = buildRunningConnectionDetails(activeConfig, result.content)
+        trafficProxyTags = if (activeConfig.configType == EConfigType.POLICYGROUP) {
+            policyGroupTrafficTags(result.content)
+        } else {
+            listOf(AppConfig.TAG_PROXY)
+        }
         startTime = SystemClock.elapsedRealtime()
-        sessionUploadBytes = 0L
-        sessionDownloadBytes = 0L
 
         try {
             NotificationManager.showNotification(currentConfig)
-            NotificationManager.startSpeedNotification(currentConfig)
 
             // Initialize time balance if needed
             var balance = MmkvManager.getTimeBalance()
@@ -601,7 +601,7 @@ object V2RayServiceManager {
      */
     fun stopCoreLoop(notifyUi: Boolean = true): Boolean {
         CustomPayloadSocksProxy.stop()
-        stopUiTrafficJob()
+        stopTrafficJob()
         val service = getService() ?: run {
             isServiceConnected = false
             isStartingService = false
@@ -645,8 +645,6 @@ object V2RayServiceManager {
 
         NotificationManager.cancelNotification()
         startTime = 0
-        sessionUploadBytes = 0L
-        sessionDownloadBytes = 0L
 
         try {
             service.unregisterReceiver(mMsgReceive)
@@ -658,72 +656,83 @@ object V2RayServiceManager {
         return true
     }
 
-    private fun startUiTrafficJob(service: Service?) {
-        val targetService = service ?: getService() ?: return
-        if (uiTrafficJob?.isActive == true) return
-        uiTrafficJob = serviceScope.launch {
-            var lastSampleTime = SystemClock.elapsedRealtime()
-            var hasBaseline = false
-            var cachedConfig: ProfileItem? = null
-            var cachedTags: List<String> = emptyList()
-            var lastSentZero = false
-            while (isActive && coreController.isRunning && uiVisible) {
-                val activeConfig = currentConfig
-                if (activeConfig !== cachedConfig) {
-                    cachedConfig = activeConfig
-                    cachedTags = activeConfig?.getAllOutboundTags().orEmpty()
-                        .filterNot { it == AppConfig.TAG_BLOCKED }
-                }
-                val uploadedBytes = cachedTags.sumOf { tag ->
-                    queryStats(tag, AppConfig.UPLINK).coerceAtLeast(0L)
-                }
-                val downloadedBytes = cachedTags.sumOf { tag ->
-                    queryStats(tag, AppConfig.DOWNLINK).coerceAtLeast(0L)
-                }
-                val sampleTime = SystemClock.elapsedRealtime()
-                val elapsedMillis = (sampleTime - lastSampleTime).coerceAtLeast(1L)
-                lastSampleTime = sampleTime
+    /** The core counters reset on read; both displays share this one reader for the whole session. */
+    private fun startTrafficJob(service: Service) = synchronized(trafficLock) {
+        if (trafficJob?.isActive == true) return@synchronized
+        screenInteractive = service.getSystemService(PowerManager::class.java)?.isInteractive == true
+        val sessionStartTime = startTime
+        val proxyTags = trafficProxyTags
+        trafficJob = serviceScope.launch {
+            var lastSampleTime = sessionStartTime
+            var uploadTotal = 0L
+            var downloadTotal = 0L
+            var lastUiStats: LongArray? = null
+            var sampleInterval = 1_000L
+            while (isActive) {
+                delay(sampleInterval)
+                sampleInterval = synchronized(trafficLock) {
+                    if (!isActive || !coreController.isRunning) return@launch
 
-                val uploadRate = if (hasBaseline) {
-                    sessionUploadBytes += uploadedBytes
-                    TrafficRate.bytesPerSecond(uploadedBytes, elapsedMillis)
-                } else {
-                    0L
+                    val proxyUp = proxyTags.sumOf { readTrafficBytes(it, AppConfig.UPLINK) }
+                    val proxyDown = proxyTags.sumOf { readTrafficBytes(it, AppConfig.DOWNLINK) }
+                    val directUp = readTrafficBytes(AppConfig.TAG_DIRECT, AppConfig.UPLINK)
+                    val directDown = readTrafficBytes(AppConfig.TAG_DIRECT, AppConfig.DOWNLINK)
+                    val uploaded = proxyUp + directUp
+                    val downloaded = proxyDown + directDown
+                    uploadTotal += uploaded
+                    downloadTotal += downloaded
+
+                    val sampleTime = SystemClock.elapsedRealtime()
+                    val elapsed = sampleTime - lastSampleTime
+                    lastSampleTime = sampleTime
+                    if (uiVisible) {
+                        val stats = longArrayOf(
+                            TrafficRate.bytesPerSecond(uploaded, elapsed),
+                            TrafficRate.bytesPerSecond(downloaded, elapsed),
+                            uploadTotal,
+                            downloadTotal
+                        )
+                        if (trafficSnapshotRequested || !stats.contentEquals(lastUiStats)) {
+                            MessageUtil.sendMsg2UI(service, AppConfig.MSG_TRAFFIC_STATS, stats)
+                            lastUiStats = stats
+                            trafficSnapshotRequested = false
+                        }
+                    }
+                    if (!uiVisible && screenInteractive && MmkvManager.decodeSettingsBool(AppConfig.PREF_SPEED_ENABLED)) {
+                        NotificationManager.updateSpeedNotification(
+                            TrafficRate.bytesPerSecond(proxyUp, elapsed),
+                            TrafficRate.bytesPerSecond(proxyDown, elapsed),
+                            TrafficRate.bytesPerSecond(directUp, elapsed),
+                            TrafficRate.bytesPerSecond(directDown, elapsed)
+                        )
+                    } else {
+                        NotificationManager.clearSpeedNotification(currentConfig)
+                    }
+                    if (uiVisible) 1_000L else 3_000L
                 }
-                val downloadRate = if (hasBaseline) {
-                    sessionDownloadBytes += downloadedBytes
-                    TrafficRate.bytesPerSecond(downloadedBytes, elapsedMillis)
-                } else {
-                    0L
-                }
-                val isZero = uploadRate == 0L && downloadRate == 0L
-                if (!isZero || !lastSentZero) {
-                    MessageUtil.sendMsg2UI(
-                        targetService,
-                        AppConfig.MSG_TRAFFIC_STATS,
-                        longArrayOf(uploadRate, downloadRate, sessionUploadBytes, sessionDownloadBytes)
-                    )
-                    lastSentZero = isZero
-                }
-                hasBaseline = true
-                delay(1_000L)
             }
         }
     }
 
-    private fun stopUiTrafficJob() {
-        uiTrafficJob?.cancel()
-        uiTrafficJob = null
+    private fun stopTrafficJob() = synchronized(trafficLock) {
+        trafficJob?.cancel()
+        trafficJob = null
     }
 
-    /**
-     * Reads and resets bytes accumulated for a given tag and link since the previous query.
-     * @param tag The tag to query.
-     * @param link The link to query.
-     * @return Bytes accumulated since the previous query, or zero when no counter is available.
-     */
-    fun queryStats(tag: String, link: String): Long {
-        return coreController.queryStats(tag, link)
+    private fun readTrafficBytes(tag: String, link: String): Long =
+        coreController.queryStats(tag, link).coerceAtLeast(0L)
+
+    private fun policyGroupTrafficTags(config: String): List<String> = try {
+        val outbounds = JSONObject(config).optJSONArray("outbounds")
+        buildList {
+            for (i in 0 until (outbounds?.length() ?: 0)) {
+                val tag = outbounds?.optJSONObject(i)?.optString("tag").orEmpty()
+                if (tag.startsWith("${AppConfig.TAG_PROXY}-")) add(tag)
+            }
+        }
+    } catch (e: JSONException) {
+        Log.w(AppConfig.TAG, "Unable to read policy group traffic tags", e)
+        emptyList()
     }
 
     /**
@@ -873,8 +882,8 @@ object V2RayServiceManager {
                                 )
                             )
                             MessageUtil.sendMsg2UI(service, AppConfig.MSG_STATE_RUNNING, "")
-                            if (uiVisible) {
-                                startUiTrafficJob(service)
+                            synchronized(trafficLock) {
+                                trafficSnapshotRequested = true
                             }
                         }
                         isRestartingCore -> {
@@ -895,19 +904,15 @@ object V2RayServiceManager {
                 }
 
                 AppConfig.MSG_UNREGISTER_CLIENT -> {
-                    uiVisible = false
-                    stopUiTrafficJob()
+                    synchronized(trafficLock) { uiVisible = false }
                 }
 
                 AppConfig.MSG_UI_VISIBILITY -> {
                     val visible = (intent.getSerializableExtra("content") as? Boolean)
                         ?: intent.getBooleanExtra("content", false)
-                    uiVisible = visible
-                    NotificationManager.setMainActivityVisible(visible, currentConfig)
-                    if (visible && coreController.isRunning && isServiceConnected) {
-                        startUiTrafficJob(service)
-                    } else {
-                        stopUiTrafficJob()
+                    synchronized(trafficLock) {
+                        uiVisible = visible
+                        if (visible) trafficSnapshotRequested = true
                     }
                 }
 
@@ -981,13 +986,11 @@ object V2RayServiceManager {
 
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> {
-                    Log.i(AppConfig.TAG, "SCREEN_OFF, stop querying stats")
-                    NotificationManager.stopSpeedNotification(currentConfig)
+                    synchronized(trafficLock) { screenInteractive = false }
                 }
 
                 Intent.ACTION_SCREEN_ON -> {
-                    Log.i(AppConfig.TAG, "SCREEN_ON, start querying stats")
-                    NotificationManager.startSpeedNotification(currentConfig)
+                    synchronized(trafficLock) { screenInteractive = true }
                 }
             }
         }

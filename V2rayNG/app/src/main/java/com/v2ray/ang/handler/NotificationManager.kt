@@ -16,12 +16,6 @@ import com.v2ray.ang.R
 import com.v2ray.ang.dto.ProfileItem
 import com.v2ray.ang.extension.toSpeedString
 import com.v2ray.ang.ui.MainActivity
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import kotlin.math.min
 
 object NotificationManager {
@@ -29,69 +23,19 @@ object NotificationManager {
     private const val NOTIFICATION_PENDING_INTENT_CONTENT = 0
     private const val NOTIFICATION_PENDING_INTENT_STOP_V2RAY = 1
     private const val NOTIFICATION_PENDING_INTENT_RESTART_V2RAY = 2
-    private const val NOTIFICATION_ICON_THRESHOLD = 3000
 
-    private var lastQueryTime = 0L
     private var mBuilder: NotificationCompat.Builder? = null
-    private var speedNotificationJob: Job? = null
     private var mNotificationManager: NotificationManager? = null
-    private var mainActivityVisible = false
+    private var lastSpeedText: String? = null
 
-    /** Keeps the UI and notification from consuming the core's reset-on-read counters together. */
-    fun setMainActivityVisible(visible: Boolean, currentConfig: ProfileItem?) {
-        mainActivityVisible = visible
-        if (visible) {
-            stopSpeedNotification(currentConfig)
-        } else {
-            startSpeedNotification(currentConfig)
+    fun updateSpeedNotification(proxyUp: Long, proxyDown: Long, directUp: Long, directDown: Long) {
+        val text = buildString {
+            appendSpeedString(this, AppConfig.TAG_PROXY, proxyUp, proxyDown)
+            appendSpeedString(this, AppConfig.TAG_DIRECT, directUp, directDown)
         }
-    }
-
-    /**
-     * Starts the speed notification.
-     * @param currentConfig The current profile configuration.
-     */
-    fun startSpeedNotification(currentConfig: ProfileItem?) {
-        if (mainActivityVisible) return
-        if (MmkvManager.decodeSettingsBool(AppConfig.PREF_SPEED_ENABLED) != true) return
-        if (speedNotificationJob != null || V2RayServiceManager.isRunning() == false) return
-
-        lastQueryTime = System.currentTimeMillis()
-        var lastZeroSpeed = false
-        val outboundTags = currentConfig?.getAllOutboundTags()
-        outboundTags?.remove(AppConfig.TAG_DIRECT)
-
-        speedNotificationJob = CoroutineScope(Dispatchers.IO).launch {
-            while (isActive) {
-                val queryTime = System.currentTimeMillis()
-                val sinceLastQueryInSeconds = (queryTime - lastQueryTime) / 1000.0
-                var proxyTotal = 0L
-                val text = StringBuilder()
-                outboundTags?.forEach {
-                    val up = V2RayServiceManager.queryStats(it, AppConfig.UPLINK)
-                    val down = V2RayServiceManager.queryStats(it, AppConfig.DOWNLINK)
-                    if (up + down > 0) {
-                        appendSpeedString(text, it, up / sinceLastQueryInSeconds, down / sinceLastQueryInSeconds)
-                        proxyTotal += up + down
-                    }
-                }
-                val directUplink = V2RayServiceManager.queryStats(AppConfig.TAG_DIRECT, AppConfig.UPLINK)
-                val directDownlink = V2RayServiceManager.queryStats(AppConfig.TAG_DIRECT, AppConfig.DOWNLINK)
-                val zeroSpeed = proxyTotal == 0L && directUplink == 0L && directDownlink == 0L
-                if (!zeroSpeed || !lastZeroSpeed) {
-                    if (proxyTotal == 0L) {
-                        appendSpeedString(text, outboundTags?.firstOrNull(), 0.0, 0.0)
-                    }
-                    appendSpeedString(
-                        text, AppConfig.TAG_DIRECT, directUplink / sinceLastQueryInSeconds,
-                        directDownlink / sinceLastQueryInSeconds
-                    )
-                    updateNotification(text.toString(), proxyTotal, directDownlink + directUplink)
-                }
-                lastZeroSpeed = zeroSpeed
-                lastQueryTime = queryTime
-                delay(3000)
-            }
+        if (lastSpeedText != text) {
+            lastSpeedText = text
+            updateNotification(text)
         }
     }
 
@@ -160,8 +104,7 @@ object NotificationManager {
         service.stopForeground(Service.STOP_FOREGROUND_REMOVE)
 
         mBuilder = null
-        speedNotificationJob?.cancel()
-        speedNotificationJob = null
+        lastSpeedText = null
         mNotificationManager = null
     }
 
@@ -169,11 +112,10 @@ object NotificationManager {
      * Stops the speed notification.
      * @param currentConfig The current profile configuration.
      */
-    fun stopSpeedNotification(currentConfig: ProfileItem?) {
-        speedNotificationJob?.let {
-            it.cancel()
-            speedNotificationJob = null
-            updateNotification(currentConfig?.remarks, 0, 0)
+    fun clearSpeedNotification(currentConfig: ProfileItem?) {
+        if (lastSpeedText != null) {
+            lastSpeedText = null
+            updateNotification(currentConfig?.remarks)
         }
     }
 
@@ -197,12 +139,10 @@ object NotificationManager {
     }
 
     /**
-     * Updates the notification with the given content text and traffic data.
+     * Updates the notification with the given content text.
      * @param contentText The content text.
-     * @param proxyTraffic The proxy traffic.
-     * @param directTraffic The direct traffic.
      */
-    private fun updateNotification(contentText: String?, proxyTraffic: Long, directTraffic: Long) {
+    private fun updateNotification(contentText: String?) {
         if (mBuilder != null) {
             mBuilder?.setSmallIcon(R.mipmap.ic_launcher)
             mBuilder?.setStyle(NotificationCompat.BigTextStyle().bigText(contentText))
@@ -230,14 +170,13 @@ object NotificationManager {
      * @param up The uplink speed.
      * @param down The downlink speed.
      */
-    private fun appendSpeedString(text: StringBuilder, name: String?, up: Double, down: Double) {
-        var n = name ?: "no tag"
-        n = n.substring(0, min(n.length, 6))
+    private fun appendSpeedString(text: StringBuilder, name: String, up: Long, down: Long) {
+        val n = name.substring(0, min(name.length, 6))
         text.append(n)
         for (i in n.length..6 step 2) {
             text.append("\t")
         }
-        text.append("•  ${up.toLong().toSpeedString()}↑  ${down.toLong().toSpeedString()}↓\n")
+        text.append("•  ${up.toSpeedString()}↑  ${down.toSpeedString()}↓\n")
     }
 
     /**
