@@ -28,6 +28,7 @@ import com.v2ray.ang.handler.V2RayServiceManager
 import com.v2ray.ang.util.MessageUtil
 import com.v2ray.ang.util.MyContextWrapper
 import com.v2ray.ang.util.Utils
+import com.v2ray.ang.util.VpnAppFilter
 import com.v2ray.ang.util.VpnRoutePlanner
 import java.lang.ref.SoftReference
 
@@ -311,35 +312,36 @@ class V2RayVpnService : VpnService(), ServiceControl {
      */
     private fun configurePerAppProxy(builder: Builder) {
         val selfPackageName = BuildConfig.APPLICATION_ID
+        val plan = VpnAppFilter.resolvePlan(
+            selfPackageName = selfPackageName,
+            whatsAppOnlyEnabled = MmkvManager.decodeSettingsBool(AppConfig.PREF_WHATSAPP_ONLY_ENABLED, false),
+            allowWhatsApp = MmkvManager.decodeSettingsBool(AppConfig.PREF_WHATSAPP_ONLY_REGULAR, true),
+            allowWhatsAppBusiness = MmkvManager.decodeSettingsBool(AppConfig.PREF_WHATSAPP_ONLY_BUSINESS, true),
+            perAppProxyEnabled = MmkvManager.decodeSettingsBool(AppConfig.PREF_PER_APP_PROXY, false),
+            perAppProxyPackages = MmkvManager.decodeSettingsStringSet(AppConfig.PREF_PER_APP_PROXY_SET),
+            bypassApps = MmkvManager.decodeSettingsBool(AppConfig.PREF_BYPASS_APPS, false)
+        )
 
-        // If per-app proxy is not enabled, disallow the VPN service's own package and return
-        if (MmkvManager.decodeSettingsBool(AppConfig.PREF_PER_APP_PROXY) == false) {
-            builder.addDisallowedApplication(selfPackageName)
-            return
-        }
-
-        // If no apps are selected, disallow the VPN service's own package and return
-        val apps = MmkvManager.decodeSettingsStringSet(AppConfig.PREF_PER_APP_PROXY_SET)
-        if (apps.isNullOrEmpty()) {
-            builder.addDisallowedApplication(selfPackageName)
-            return
-        }
-
-        val bypassApps = MmkvManager.decodeSettingsBool(AppConfig.PREF_BYPASS_APPS)
-        // Handle the VPN service's own package according to the mode
-        if (bypassApps) apps.add(selfPackageName) else apps.remove(selfPackageName)
-
-        apps.forEach {
+        var configuredCount = 0
+        plan.packages.forEach { packageName ->
             try {
-                if (bypassApps) {
-                    // In bypass mode, disallow the selected apps
-                    builder.addDisallowedApplication(it)
+                if (plan.allowOnly) {
+                    builder.addAllowedApplication(packageName)
                 } else {
-                    // In proxy mode, only allow the selected apps
-                    builder.addAllowedApplication(it)
+                    builder.addDisallowedApplication(packageName)
                 }
+                configuredCount++
             } catch (e: PackageManager.NameNotFoundException) {
-                Log.e(AppConfig.TAG, "Failed to configure app in VPN: ${e.localizedMessage}", e)
+                Log.e(AppConfig.TAG, "Failed to configure app in VPN ($packageName): ${e.localizedMessage}", e)
+            }
+        }
+
+        if (plan.allowOnly && configuredCount == 0) {
+            Log.w(AppConfig.TAG, "No allowed apps were installed; disallowing self package to prevent VPN loop")
+            try {
+                builder.addDisallowedApplication(selfPackageName)
+            } catch (e: PackageManager.NameNotFoundException) {
+                Log.e(AppConfig.TAG, "Failed to disallow self package: ${e.localizedMessage}", e)
             }
         }
     }
