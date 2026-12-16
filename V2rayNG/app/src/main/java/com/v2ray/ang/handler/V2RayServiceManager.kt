@@ -35,6 +35,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -82,8 +83,11 @@ object V2RayServiceManager {
     @Volatile
     private var uiVisible = false
     private var trafficSnapshotRequested = false
+    @Volatile
     private var screenInteractive = false
     private var trafficProxyTags = listOf(AppConfig.TAG_PROXY)
+    private val trafficWakeChannel = Channel<Unit>(Channel.CONFLATED)
+    private val timeMonitorWakeChannel = Channel<Unit>(Channel.CONFLATED)
 
     var serviceControl: SoftReference<ServiceControl>? = null
         set(value) {
@@ -470,17 +474,20 @@ object V2RayServiceManager {
 
     private fun startTimeMonitor(context: Context) {
         timeMonitorJob?.cancel()
+        timeMonitorWakeChannel.tryReceive()
         timeMonitorJob = serviceScope.launch {
             var knownBalance = MmkvManager.getTimeBalance()
             var lastTickElapsed = SystemClock.elapsedRealtime()
             var lastHeartbeatElapsed = lastTickElapsed
             while (isActive && coreController.isRunning) {
-                val tickIntervalMs = if (uiVisible) {
-                    1_000L
-                } else {
-                    minOf(5_000L, knownBalance.coerceAtLeast(1_000L))
+                val tickIntervalMs = when {
+                    uiVisible -> 1_000L
+                    screenInteractive -> minOf(5_000L, knownBalance.coerceAtLeast(1_000L))
+                    else -> minOf(30_000L, knownBalance.coerceAtLeast(1_000L))
                 }
-                delay(tickIntervalMs)
+                withTimeoutOrNull(tickIntervalMs) {
+                    timeMonitorWakeChannel.receive()
+                }
                 if (!isActive || !coreController.isRunning) break
 
                 val nowElapsed = SystemClock.elapsedRealtime()
@@ -499,7 +506,8 @@ object V2RayServiceManager {
                     break
                 }
 
-                if (nowElapsed - lastHeartbeatElapsed >= 5_000L) {
+                val heartbeatIntervalMs = if (uiVisible || screenInteractive) 5_000L else 30_000L
+                if (nowElapsed - lastHeartbeatElapsed >= heartbeatIntervalMs) {
                     lastHeartbeatElapsed = nowElapsed
                     if (isServiceConnected && !isRestartingCore) {
                         MmkvManager.encodeEngineRuntimeSnapshot(
@@ -673,6 +681,7 @@ object V2RayServiceManager {
     private fun startTrafficJob(service: Service) = synchronized(trafficLock) {
         if (trafficJob?.isActive == true) return@synchronized
         screenInteractive = service.getSystemService(PowerManager::class.java)?.isInteractive == true
+        trafficWakeChannel.tryReceive()
         val sessionStartTime = startTime
         val proxyTags = trafficProxyTags
         trafficJob = serviceScope.launch {
@@ -680,9 +689,12 @@ object V2RayServiceManager {
             var uploadTotal = 0L
             var downloadTotal = 0L
             var lastUiStats: LongArray? = null
-            var sampleInterval = 1_000L
+            var speedNotificationShowing = false
+            var sampleInterval = if (uiVisible) 1_000L else 3_000L
             while (isActive) {
-                delay(sampleInterval)
+                withTimeoutOrNull(sampleInterval) {
+                    trafficWakeChannel.receive()
+                }
                 sampleInterval = synchronized(trafficLock) {
                     if (!isActive || !coreController.isRunning) return@launch
 
@@ -711,17 +723,26 @@ object V2RayServiceManager {
                             trafficSnapshotRequested = false
                         }
                     }
-                    if (!uiVisible && screenInteractive && MmkvManager.decodeSettingsBool(AppConfig.PREF_SPEED_ENABLED)) {
+                    val showSpeedNotification = !uiVisible &&
+                        screenInteractive &&
+                        MmkvManager.decodeSettingsBool(AppConfig.PREF_SPEED_ENABLED)
+                    if (showSpeedNotification) {
+                        speedNotificationShowing = true
                         NotificationManager.updateSpeedNotification(
                             TrafficRate.bytesPerSecond(proxyUp, elapsed),
                             TrafficRate.bytesPerSecond(proxyDown, elapsed),
                             TrafficRate.bytesPerSecond(directUp, elapsed),
                             TrafficRate.bytesPerSecond(directDown, elapsed)
                         )
-                    } else {
+                    } else if (speedNotificationShowing) {
+                        speedNotificationShowing = false
                         NotificationManager.clearSpeedNotification(currentConfig)
                     }
-                    if (uiVisible) 1_000L else 3_000L
+                    when {
+                        uiVisible -> 1_000L
+                        showSpeedNotification -> 3_000L
+                        else -> 30_000L
+                    }
                 }
             }
         }
@@ -898,6 +919,8 @@ object V2RayServiceManager {
                             synchronized(trafficLock) {
                                 trafficSnapshotRequested = true
                             }
+                            trafficWakeChannel.trySend(Unit)
+                            timeMonitorWakeChannel.trySend(Unit)
                         }
                         isRestartingCore -> {
                             MessageUtil.sendMsg2UI(
@@ -926,6 +949,10 @@ object V2RayServiceManager {
                     synchronized(trafficLock) {
                         uiVisible = visible
                         if (visible) trafficSnapshotRequested = true
+                    }
+                    if (visible) {
+                        trafficWakeChannel.trySend(Unit)
+                        timeMonitorWakeChannel.trySend(Unit)
                     }
                 }
 
@@ -1004,6 +1031,8 @@ object V2RayServiceManager {
 
                 Intent.ACTION_SCREEN_ON -> {
                     synchronized(trafficLock) { screenInteractive = true }
+                    trafficWakeChannel.trySend(Unit)
+                    timeMonitorWakeChannel.trySend(Unit)
                 }
             }
         }

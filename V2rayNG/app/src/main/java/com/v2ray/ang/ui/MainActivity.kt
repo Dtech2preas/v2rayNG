@@ -8,7 +8,9 @@ import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.os.SystemClock
+import android.provider.Settings
 import android.text.InputType
 import android.util.Log
 import android.view.Gravity
@@ -210,6 +212,7 @@ class MainActivity : BaseActivity() {
         }
 
         setupWhatsAppOnlyUi()
+        setupBatteryOptimizationCard()
 
         setupViewModel()
 
@@ -241,6 +244,7 @@ class MainActivity : BaseActivity() {
         mainViewModel.reloadServerListAsync()
         updateActiveProfile()
         refreshWhatsAppOnlyUi()
+        refreshBatteryOptimizationCard()
 
         if (waitingForReward) {
             waitingForReward = false
@@ -1010,6 +1014,38 @@ class MainActivity : BaseActivity() {
         toast(R.string.home_whatsapp_only_reconnecting)
         mainViewModel.beginReconnecting(getString(R.string.connection_reconnecting))
         V2RayServiceManager.restartVService(this)
+    }
+
+    private fun setupBatteryOptimizationCard() {
+        binding.btnBatteryOptimization.setOnClickListener {
+            openBatteryOptimizationSettings()
+        }
+        refreshBatteryOptimizationCard()
+    }
+
+    private fun refreshBatteryOptimizationCard() {
+        val powerManager = getSystemService(PowerManager::class.java)
+        val isIgnoring = powerManager?.isIgnoringBatteryOptimizations(packageName) == true
+        binding.cardBatteryOptimization.isVisible = !isIgnoring
+    }
+
+    private fun openBatteryOptimizationSettings() {
+        val intents = listOf(
+            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", packageName, null)
+            )
+        )
+        for (intent in intents) {
+            try {
+                startActivity(intent)
+                return
+            } catch (_: Exception) {
+                // Try fallback intent
+            }
+        }
+        toastError(R.string.toast_failure)
     }
 
     private fun refreshAdvancedConnectionSettings() {
