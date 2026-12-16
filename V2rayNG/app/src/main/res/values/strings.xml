@@ -84,6 +84,10 @@
     <string name="home_whatsapp_app_business">WhatsApp Business</string>
     <string name="home_whatsapp_only_not_installed">Selected WhatsApp app is not installed on this device</string>
     <string name="home_whatsapp_only_reconnecting">Reconnecting to apply app filter…</string>
+    <string name="home_battery_opt_label">BACKGROUND STABILITY</string>
+    <string name="home_battery_opt_title">Keep VPN alive in background</string>
+    <string name="home_battery_opt_summary">Allow unrestricted battery so Android does not kill the connection</string>
+    <string name="home_battery_opt_action">Allow</string>
     <string name="home_section_servers">Your servers</string>
     <string name="home_server_hint">Tap a server to select</string>
     <string name="home_select_server">Choose server</string>
