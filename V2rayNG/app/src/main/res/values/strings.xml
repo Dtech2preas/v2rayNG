@@ -74,6 +74,16 @@
     <string name="home_payload_template_standard_wss">GET / HTTP/1.1[crlf]Host: [host][crlf]Connection: Upgrade[crlf]User-Agent: [ua][crlf]Upgrade: websocket[crlf][crlf]</string>
     <string name="home_payload_template_http_connect">CONNECT [host]:443 HTTP/1.1[crlf]Host: [host]:443[crlf]Proxy-Connection: Keep-Alive[crlf][crlf]</string>
     <string name="home_action_view_logs">View logs</string>
+    <string name="home_whatsapp_only_label">APP FILTER</string>
+    <string name="home_whatsapp_only_title">WhatsApp Only Mode</string>
+    <string name="home_whatsapp_only_off">All apps use the VPN connection</string>
+    <string name="home_whatsapp_only_both">Only WhatsApp &amp; WhatsApp Business use the VPN</string>
+    <string name="home_whatsapp_only_regular">Only WhatsApp uses the VPN</string>
+    <string name="home_whatsapp_only_business">Only WhatsApp Business uses the VPN</string>
+    <string name="home_whatsapp_app_regular">WhatsApp</string>
+    <string name="home_whatsapp_app_business">WhatsApp Business</string>
+    <string name="home_whatsapp_only_not_installed">Selected WhatsApp app is not installed on this device</string>
+    <string name="home_whatsapp_only_reconnecting">Reconnecting to apply app filter…</string>
     <string name="home_section_servers">Your servers</string>
     <string name="home_server_hint">Tap a server to select</string>
     <string name="home_select_server">Choose server</string>

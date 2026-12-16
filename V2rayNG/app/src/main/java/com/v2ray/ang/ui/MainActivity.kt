@@ -19,6 +19,7 @@ import android.view.animation.Animation
 import android.view.animation.LinearInterpolator
 import android.view.animation.RotateAnimation
 import android.view.animation.ScaleAnimation
+import android.widget.CompoundButton
 import android.widget.EditText
 import android.widget.HorizontalScrollView
 import androidx.activity.result.contract.ActivityResultContracts
@@ -54,6 +55,7 @@ import com.v2ray.ang.handler.V2RayServiceManager
 import com.v2ray.ang.util.ProxyPayload
 import com.v2ray.ang.util.ServerAddress
 import com.v2ray.ang.util.Utils
+import com.v2ray.ang.util.VpnAppFilter
 import com.v2ray.ang.viewmodel.MainViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -82,6 +84,7 @@ class MainActivity : BaseActivity() {
 
     // Engine state monitor job
     private var engineStateMonitorJob: Job? = null
+    private var isUpdatingWhatsAppUi = false
 
     // Ad Logic
     private var adStartTime: Long = 0
@@ -206,6 +209,8 @@ class MainActivity : BaseActivity() {
             openAd(true)
         }
 
+        setupWhatsAppOnlyUi()
+
         setupViewModel()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -235,6 +240,7 @@ class MainActivity : BaseActivity() {
         super.onResume()
         mainViewModel.reloadServerListAsync()
         updateActiveProfile()
+        refreshWhatsAppOnlyUi()
 
         if (waitingForReward) {
             waitingForReward = false
@@ -901,6 +907,107 @@ class MainActivity : BaseActivity() {
 
     private fun restartSelectedServer(guid: String) {
         if (guid != MmkvManager.getSelectServer()) return
+        mainViewModel.beginReconnecting(getString(R.string.connection_reconnecting))
+        V2RayServiceManager.restartVService(this)
+    }
+
+    private fun setupWhatsAppOnlyUi() {
+        refreshWhatsAppOnlyUi()
+
+        binding.rowWhatsappOnlyHeader.setOnClickListener {
+            binding.switchWhatsappOnly.toggle()
+        }
+
+        binding.switchWhatsappOnly.setOnCheckedChangeListener { _, isChecked ->
+            if (isUpdatingWhatsAppUi) return@setOnCheckedChangeListener
+            var allowRegular = MmkvManager.decodeSettingsBool(AppConfig.PREF_WHATSAPP_ONLY_REGULAR, true)
+            var allowBusiness = MmkvManager.decodeSettingsBool(AppConfig.PREF_WHATSAPP_ONLY_BUSINESS, true)
+            if (isChecked && !allowRegular && !allowBusiness) {
+                allowRegular = true
+                allowBusiness = true
+                MmkvManager.encodeSettings(AppConfig.PREF_WHATSAPP_ONLY_REGULAR, true)
+                MmkvManager.encodeSettings(AppConfig.PREF_WHATSAPP_ONLY_BUSINESS, true)
+            }
+            MmkvManager.encodeSettings(AppConfig.PREF_WHATSAPP_ONLY_ENABLED, isChecked)
+            refreshWhatsAppOnlyUi()
+            if (isChecked && !hasAnySelectedWhatsAppInstalled(allowRegular, allowBusiness)) {
+                toast(R.string.home_whatsapp_only_not_installed)
+            }
+            applyWhatsAppFilterIfConnected()
+        }
+
+        val chipListener = CompoundButton.OnCheckedChangeListener { _, _ ->
+            if (!isUpdatingWhatsAppUi) {
+                val allowRegular = binding.chipWhatsappRegular.isChecked
+                val allowBusiness = binding.chipWhatsappBusiness.isChecked
+                if (!allowRegular && !allowBusiness) {
+                    MmkvManager.encodeSettings(AppConfig.PREF_WHATSAPP_ONLY_ENABLED, false)
+                    MmkvManager.encodeSettings(AppConfig.PREF_WHATSAPP_ONLY_REGULAR, true)
+                    MmkvManager.encodeSettings(AppConfig.PREF_WHATSAPP_ONLY_BUSINESS, true)
+                } else {
+                    MmkvManager.encodeSettings(AppConfig.PREF_WHATSAPP_ONLY_REGULAR, allowRegular)
+                    MmkvManager.encodeSettings(AppConfig.PREF_WHATSAPP_ONLY_BUSINESS, allowBusiness)
+                    if (!hasAnySelectedWhatsAppInstalled(allowRegular, allowBusiness)) {
+                        toast(R.string.home_whatsapp_only_not_installed)
+                    }
+                }
+                refreshWhatsAppOnlyUi()
+                applyWhatsAppFilterIfConnected()
+            }
+        }
+        binding.chipWhatsappRegular.setOnCheckedChangeListener(chipListener)
+        binding.chipWhatsappBusiness.setOnCheckedChangeListener(chipListener)
+    }
+
+    private fun refreshWhatsAppOnlyUi() {
+        val enabled = MmkvManager.decodeSettingsBool(AppConfig.PREF_WHATSAPP_ONLY_ENABLED, false)
+        val allowRegular = MmkvManager.decodeSettingsBool(AppConfig.PREF_WHATSAPP_ONLY_REGULAR, true)
+        val allowBusiness = MmkvManager.decodeSettingsBool(AppConfig.PREF_WHATSAPP_ONLY_BUSINESS, true)
+
+        isUpdatingWhatsAppUi = true
+        binding.switchWhatsappOnly.isChecked = enabled
+        binding.chipWhatsappRegular.isChecked = allowRegular
+        binding.chipWhatsappBusiness.isChecked = allowBusiness
+        binding.chipGroupWhatsappApps.isVisible = enabled
+        binding.tvWhatsappOnlySummary.setText(
+            when {
+                !enabled -> R.string.home_whatsapp_only_off
+                allowRegular && allowBusiness -> R.string.home_whatsapp_only_both
+                allowRegular -> R.string.home_whatsapp_only_regular
+                allowBusiness -> R.string.home_whatsapp_only_business
+                else -> R.string.home_whatsapp_only_off
+            }
+        )
+        binding.cardWhatsappOnly.strokeColor = if (enabled) {
+            ContextCompat.getColor(this, R.color.colorBlueBright)
+        } else {
+            0xFF315B8D.toInt()
+        }
+        isUpdatingWhatsAppUi = false
+    }
+
+    private fun hasAnySelectedWhatsAppInstalled(allowRegular: Boolean, allowBusiness: Boolean): Boolean {
+        val selectedPackages = VpnAppFilter.whatsAppPackages(allowRegular, allowBusiness)
+        return selectedPackages.any { isPackageInstalled(it) }
+    }
+
+    private fun isPackageInstalled(packageName: String): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getPackageInfo(packageName, 0)
+            }
+            true
+        } catch (_: PackageManager.NameNotFoundException) {
+            false
+        }
+    }
+
+    private fun applyWhatsAppFilterIfConnected() {
+        if (!V2RayServiceManager.isEngineRunning(this)) return
+        toast(R.string.home_whatsapp_only_reconnecting)
         mainViewModel.beginReconnecting(getString(R.string.connection_reconnecting))
         V2RayServiceManager.restartVService(this)
     }

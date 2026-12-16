@@ -14,7 +14,6 @@ android {
         targetSdk = 36
         versionCode = 684
         versionName = "1.10.33"
-        multiDexEnabled = true
 
         val abiFilterList = (properties["ABI_FILTERS"] as? String)?.split(';')
         splits {
@@ -152,8 +151,6 @@ dependencies {
     // UI Libraries
     implementation(libs.material)
     implementation(libs.toasty)
-    implementation(libs.editorkit)
-    implementation(libs.flexbox)
 
     // Data and Storage Libraries
     implementation(libs.mmkv.static)
@@ -164,13 +161,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.coroutines.core)
 
-    // Language and Processing Libraries
-    implementation(libs.language.base)
-    implementation(libs.language.json)
-
     // Intent and Utility Libraries
-    implementation(libs.quickie.foss)
-    implementation(libs.core)
     implementation(libs.androidx.browser)
 
     // AndroidX Lifecycle and Architecture Components
@@ -181,9 +172,6 @@ dependencies {
     // Background Task Libraries
     implementation(libs.work.runtime.ktx)
     implementation(libs.work.multiprocess)
-
-    // Multidex Support
-    implementation(libs.multidex)
 
     // Testing Libraries
     testImplementation(libs.junit)
