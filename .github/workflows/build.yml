@@ -2,6 +2,8 @@ name: Build Debug APK
 
 on:
   workflow_dispatch: # Allows you to click a button to start the build manually
+  push:
+    branches: [ "master" ]
 
 jobs:
   build:
