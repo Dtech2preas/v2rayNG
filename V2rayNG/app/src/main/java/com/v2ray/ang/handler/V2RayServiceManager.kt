@@ -478,7 +478,7 @@ object V2RayServiceManager {
                 val tickIntervalMs = if (uiVisible) {
                     1_000L
                 } else {
-                    minOf(5_000L, knownBalance.coerceAtLeast(1_000L))
+                    minOf(30_000L, knownBalance.coerceAtLeast(1_000L))
                 }
                 delay(tickIntervalMs)
                 if (!isActive || !coreController.isRunning) break
@@ -499,7 +499,7 @@ object V2RayServiceManager {
                     break
                 }
 
-                if (nowElapsed - lastHeartbeatElapsed >= 5_000L) {
+                if (uiVisible && nowElapsed - lastHeartbeatElapsed >= 5_000L) {
                     lastHeartbeatElapsed = nowElapsed
                     if (isServiceConnected && !isRestartingCore) {
                         MmkvManager.encodeEngineRuntimeSnapshot(

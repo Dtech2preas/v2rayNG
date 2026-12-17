@@ -40,6 +40,12 @@ object CustomPayloadSocksProxy {
     private const val THREAD_KEEP_ALIVE_SEC = 30L
     private const val SOCKS_VERSION = 5
 
+    private val HTTP_STATUS_CODE_REGEX = Regex("^HTTP/\\d(?:\\.\\d)?\\s+(\\d{3})\\b")
+    private val SENSITIVE_HEADER_REGEX = Regex(
+        "(?i)^(authorization|proxy-authorization|cookie|set-cookie|.*(token|secret|password|api[-_]?key).*)$"
+    )
+    private val relayBuffer = ThreadLocal.withInitial { ByteArray(RELAY_BUFFER_SIZE) }
+
     @Volatile
     private var currentSession: Session? = null
 
@@ -102,6 +108,7 @@ object CustomPayloadSocksProxy {
         var dialStartedAt = 0L
         try {
             client.soTimeout = RESPONSE_TIMEOUT_MS
+            runCatching { client.tcpNoDelay = true }
             val input = DataInputStream(client.getInputStream())
             val output = client.getOutputStream()
             val version = input.readUnsignedByte()
@@ -152,6 +159,7 @@ object CustomPayloadSocksProxy {
                 CONNECT_TIMEOUT_MS
             )
             upstream.soTimeout = RESPONSE_TIMEOUT_MS
+            runCatching { upstream.tcpNoDelay = true }
             if (BuildConfig.DEBUG) {
                 Log.d(
                     AppConfig.DEBUG_TAG,
@@ -257,7 +265,7 @@ object CustomPayloadSocksProxy {
     }
 
     private fun isSuccessfulUpgradeOrConnect(responseHeader: String): Boolean {
-        val statusCode = Regex("^HTTP/\\d(?:\\.\\d)?\\s+(\\d{3})\\b")
+        val statusCode = HTTP_STATUS_CODE_REGEX
             .find(responseHeader.lineSequence().firstOrNull().orEmpty())
             ?.groupValues
             ?.getOrNull(1)
@@ -320,7 +328,7 @@ object CustomPayloadSocksProxy {
     }
 
     private fun copyStream(input: InputStream, output: OutputStream) {
-        val buffer = ByteArray(RELAY_BUFFER_SIZE)
+        val buffer = relayBuffer.get()!!
         while (true) {
             val read = input.read(buffer)
             if (read < 0) break
@@ -335,11 +343,10 @@ object CustomPayloadSocksProxy {
     }
 
     private fun sanitizePayloadForLog(payload: String): String {
-        val sensitiveHeaders = Regex("(?i)^(authorization|proxy-authorization|cookie|set-cookie|.*(token|secret|password|api[-_]?key).*)$")
         return payload.replace("\r\n", "\n").replace('\r', '\n').lines().joinToString("\\r\\n") { line ->
             val separator = line.indexOf(':')
             val headerName = if (separator > 0) line.substring(0, separator).trim() else ""
-            if (sensitiveHeaders.matches(headerName)) {
+            if (SENSITIVE_HEADER_REGEX.matches(headerName)) {
                 "${line.substring(0, separator + 1)} <redacted>"
             } else {
                 line
