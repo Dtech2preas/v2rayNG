@@ -327,7 +327,7 @@ class SniScannerActivity : BaseActivity() {
             configStr.startsWith(AppConfig.VLESS) -> runCatching { VlessFmt.parse(configStr) }.getOrNull()
             configStr.startsWith(AppConfig.VMESS) -> runCatching { VmessFmt.parse(configStr) }.getOrNull()
             configStr.startsWith(AppConfig.TROJAN) -> runCatching { TrojanFmt.parse(configStr) }.getOrNull()
-            configStr.startsWith(AppConfig.SS) -> runCatching { ShadowsocksFmt.parse(configStr) }.getOrNull()
+            configStr.startsWith(AppConfig.SHADOWSOCKS) -> runCatching { ShadowsocksFmt.parse(configStr) }.getOrNull()
             else -> null
         }
     }
