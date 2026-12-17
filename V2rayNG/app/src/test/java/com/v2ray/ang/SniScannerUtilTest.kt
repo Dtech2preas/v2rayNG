@@ -22,6 +22,15 @@ class SniScannerUtilTest {
     }
 
     @Test
+    fun parseServerAddressesDetailed_separatesValidCommentsAndInvalid() {
+        val parsed = SniScannerUtil.parseServerAddressesDetailed(
+            "# comment line\n one.example \n\n bad.example:443 \n203.0.113.8\none.example"
+        )
+        assertEquals(listOf("one.example", "203.0.113.8"), parsed.valid)
+        assertEquals(listOf("bad.example:443"), parsed.invalid)
+    }
+
+    @Test
     fun parseDelayMillis_acceptsCoreMessages() {
         assertEquals(42L, SniScannerUtil.parseDelayMillis("42 ms"))
         assertEquals(42L, SniScannerUtil.parseDelayMillis("Success: Connection took 42ms"))
